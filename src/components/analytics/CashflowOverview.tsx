@@ -458,27 +458,27 @@ export default function CashflowOverview({ params, online, refreshKey }: Props) 
                       </linearGradient>
                     ))}
                   </defs>
-                  <CartesianGrid stroke="#e2e8f0" strokeDasharray="3 3" vertical={false} />
+                  <CartesianGrid stroke="var(--line-200)" strokeDasharray="3 3" vertical={false} />
                   <XAxis
                     dataKey="key"
                     tickFormatter={(key: string) => axisTickLabel(key, report.granularity, bucketCount, locale)}
-                    tick={{ fontSize: 11, fill: "#475569" }}
-                    tickLine={{ stroke: "#cbd5e1" }}
-                    axisLine={{ stroke: "#cbd5e1" }}
+                    tick={{ fontSize: 11, fill: "var(--ink-600)" }}
+                    tickLine={{ stroke: "var(--line-300)" }}
+                    axisLine={{ stroke: "var(--line-300)" }}
                     interval={0}
                     minTickGap={0}
                     padding={{ left: 6, right: 6 }}
                   />
                   <YAxis
                     tickFormatter={(value: number) => compactUsd(value, locale)}
-                    tick={{ fontSize: 11, fill: "#64748b" }}
+                    tick={{ fontSize: 11, fill: "var(--ink-500)" }}
                     tickLine={false}
                     axisLine={false}
                     width={64}
                     domain={[0, "auto"]}
                     allowDecimals={false}
                   />
-                  <Tooltip content={renderTooltip} cursor={{ stroke: "#94a3b8", strokeDasharray: "4 4" }} />
+                  <Tooltip content={renderTooltip} cursor={{ stroke: "var(--ink-400)", strokeDasharray: "4 4" }} />
                   {shown.map((key) => (
                     <Area
                       key={key}
@@ -497,9 +497,9 @@ export default function CashflowOverview({ params, online, refreshKey }: Props) 
                   {single && view !== "all" && single.elapsedCount > 1 && (
                     <ReferenceLine
                       y={single.average}
-                      stroke="#64748b"
+                      stroke="var(--ink-500)"
                       strokeDasharray="5 4"
-                      label={{ value: `${t.averageLine} ${compactUsd(single.average, locale)}`, position: "insideTopRight", fill: "#475569", fontSize: 11 }}
+                      label={{ value: `${t.averageLine} ${compactUsd(single.average, locale)}`, position: "insideTopRight", fill: "var(--ink-600)", fontSize: 11 }}
                     />
                   )}
                   {single?.highest && view !== "all" && (
@@ -507,10 +507,10 @@ export default function CashflowOverview({ params, online, refreshKey }: Props) 
                       x={single.highest.key}
                       y={single.highest.value}
                       r={5.5}
-                      fill="#fff"
+                      fill="var(--app-surface)"
                       stroke={CASHFLOW_COLORS[view].stroke}
                       strokeWidth={2.5}
-                      label={{ value: `▲ ${compactUsd(single.highest.value, locale)}`, position: "top", fill: "#0f172a", fontSize: 11, fontWeight: 700 }}
+                      label={{ value: `▲ ${compactUsd(single.highest.value, locale)}`, position: "top", fill: "var(--app-ink)", fontSize: 11, fontWeight: 700 }}
                     />
                   )}
                   {single?.lowest && view !== "all" && (
@@ -518,10 +518,10 @@ export default function CashflowOverview({ params, online, refreshKey }: Props) 
                       x={single.lowest.key}
                       y={single.lowest.value}
                       r={5.5}
-                      fill="#fff"
+                      fill="var(--app-surface)"
                       stroke={CASHFLOW_COLORS[view].stroke}
                       strokeWidth={2.5}
-                      label={{ value: `▼ ${compactUsd(single.lowest.value, locale)}`, position: "top", fill: "#0f172a", fontSize: 11, fontWeight: 700 }}
+                      label={{ value: `▼ ${compactUsd(single.lowest.value, locale)}`, position: "top", fill: "var(--app-ink)", fontSize: 11, fontWeight: 700 }}
                     />
                   )}
                 </ComposedChart>

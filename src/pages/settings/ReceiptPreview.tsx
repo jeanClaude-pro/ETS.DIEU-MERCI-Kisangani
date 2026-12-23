@@ -52,7 +52,7 @@ export default function ReceiptPreview({ content, logos, scope, onScope, kind, o
         )}
       </div>
       <div className="max-h-[calc(100dvh-17rem)] min-h-64 overflow-auto bg-slate-200/70 p-4">
-        <div className="mx-auto w-fit bg-white shadow-md">
+        <div className="always-white mx-auto w-fit bg-white shadow-md">
           <iframe ref={frame} title={kind === "receipt" ? "Aperçu du reçu client" : "Aperçu de la souche"} sandbox="allow-same-origin" scrolling="no" tabIndex={-1} style={{ width: PAPER_PX, height, border: 0, display: "block" }} />
         </div>
       </div>

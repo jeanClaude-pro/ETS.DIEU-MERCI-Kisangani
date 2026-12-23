@@ -1,3 +1,9 @@
+# A file of a previous version must be a real 404, never the home page.
+[[redirects]]
+from = "/assets/*"
+to = "/index.html"
+status = 404
+
 [[redirects]]
 from = "/*"
 to = "/index.html"

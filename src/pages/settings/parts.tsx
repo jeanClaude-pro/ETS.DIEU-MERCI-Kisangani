@@ -15,7 +15,7 @@ export function Switch({ checked, onChange, label, hint, disabled, labelHidden }
         className="ui-segment grid min-h-9 w-11 shrink-0 flex-none place-items-center bg-transparent p-0 hover:bg-transparent"
       >
         <span className={cx("relative block h-5 w-9 rounded-full transition-colors duration-150", checked ? "bg-blue-700" : "bg-slate-300")} aria-hidden="true">
-          <span className={cx("absolute left-0.5 top-0.5 h-4 w-4 rounded-full bg-white shadow transition-transform duration-150", checked && "translate-x-4")} />
+          <span className={cx("absolute left-0.5 top-0.5 h-4 w-4 rounded-full always-white bg-white shadow transition-transform duration-150", checked && "translate-x-4")} />
         </span>
       </button>
       {!labelHidden && (

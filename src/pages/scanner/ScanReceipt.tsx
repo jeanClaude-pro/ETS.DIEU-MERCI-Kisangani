@@ -98,7 +98,7 @@ export default function ScanReceipt() {
 
       <section className="ui-card overflow-hidden" aria-label="Lecteur de code-barres">
         {/* Camera viewport */}
-        <div className="relative bg-slate-900">
+        <div className="always-dark relative bg-slate-900">
           {cameraOn ? (
             <div className="relative aspect-[4/3] overflow-hidden sm:aspect-video">
               <video ref={videoRef} className="h-full w-full object-cover" muted playsInline />

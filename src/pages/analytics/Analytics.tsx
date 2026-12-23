@@ -17,7 +17,8 @@ import {
   Download,
   ArrowRight,
 } from "lucide-react";
-import jsPDF from "jspdf";
+import { toast } from "react-toastify";
+import { currentShopIdentity, loadPdfLibrary } from "../../services/printService";
 import RegionFilterPills from "../../components/RegionFilterPills";
 import CashflowOverview from "../../components/analytics/CashflowOverview";
 import { PageHeader } from "../../components/ui";
@@ -306,8 +307,10 @@ export default function Analytics() {
     }
   };
 
-  const generatePDF = () => {
+  const generatePDF = async () => {
     if (!analytics) return;
+    // Same shop details as the published receipts.
+    const [shop, { jsPDF }] = await Promise.all([currentShopIdentity(), loadPdfLibrary()]);
 
     const doc = new jsPDF('p', 'mm', 'a4');
     const pageWidth = doc.internal.pageSize.getWidth();
@@ -315,11 +318,6 @@ export default function Analytics() {
     const margin = 18;
     const contentWidth = pageWidth - margin * 2;
     let y = 0;
-
-    const COMPANY_NAME = "Boutique C'EST DIEU QUI PARTAGE";
-    const COMPANY_ADDRESS = "Av du 1er Janvier N°13, C. Makiso, Kisangani";
-    const COMPANY_PHONE = "+243 839 336 794";
-    const COMPANY_RCCM = "RCCM/KIS : 22-A-267";
 
     const checkPage = (needed: number) => {
       if (y + needed > pageHeight - 20) {
@@ -335,12 +333,12 @@ export default function Analytics() {
     doc.setTextColor(255, 255, 255);
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(15);
-    doc.text(COMPANY_NAME, pageWidth / 2, 14, { align: 'center' });
+    doc.text((doc.splitTextToSize(shop.name, contentWidth) as string[])[0] ?? '', pageWidth / 2, 14, { align: 'center' });
 
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(8.5);
-    doc.text(COMPANY_ADDRESS, pageWidth / 2, 23, { align: 'center' });
-    doc.text(`Tél : ${COMPANY_PHONE}     |     ${COMPANY_RCCM}`, pageWidth / 2, 31, { align: 'center' });
+    (doc.splitTextToSize(shop.details.join('  |  '), contentWidth) as string[]).slice(0, 3)
+      .forEach((detail, index) => doc.text(detail, pageWidth / 2, 22 + index * 5, { align: 'center' }));
 
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(10);
@@ -559,9 +557,9 @@ export default function Analytics() {
       doc.setFont('helvetica', 'normal');
       doc.setFontSize(7);
       doc.setTextColor(160, 160, 160);
-      doc.text(COMPANY_NAME, margin, fy);
+      doc.text((doc.splitTextToSize(shop.name, contentWidth / 2 - 10) as string[])[0] ?? '', margin, fy);
       doc.text(`Page ${p} / ${totalPages}`, pageWidth / 2, fy, { align: 'center' });
-      doc.text(COMPANY_RCCM, pageWidth - margin, fy, { align: 'right' });
+      doc.text(`Généré le ${generatedAt}`, pageWidth - margin, fy, { align: 'right' });
     }
 
     // ── SAVE ─────────────────────────────────────────────────────────────────
@@ -658,7 +656,7 @@ export default function Analytics() {
               <button type="button" onClick={() => { setChartRefreshKey((value) => value + 1); void fetchAnalytics(); }} disabled={loading} className="ui-btn ui-btn-secondary">
                 <RefreshCw className={loading ? "animate-spin" : ""} /> Actualiser
               </button>
-              <button type="button" onClick={generatePDF} disabled={loading || !analytics} className="ui-btn ui-btn-primary">
+              <button type="button" onClick={() => void generatePDF().catch(() => toast.error("Échec de la création du PDF. Rechargez la page puis réessayez."))} disabled={loading || !analytics} className="ui-btn ui-btn-primary">
                 <Download /> Télécharger PDF
               </button>
             </>

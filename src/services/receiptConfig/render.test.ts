@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  TEST_RECEIPT_MARK, buildCashEntryReceiptHtml, buildCashExpenseReceiptHtml, buildSaleReceiptHtml, buildSaleStubHtml, groupReceiptLines, normalizeSaleReceipt,
+  TEST_RECEIPT_MARK, buildCashEntryReceiptHtml, buildCashEntryStubHtml, buildCashExpenseReceiptHtml, buildSaleReceiptHtml, buildSaleStubHtml, groupReceiptLines, normalizeSaleReceipt,
 } from "../printService.ts";
 import { DEFAULT_RECEIPT_CONTENT, createLine, type ReceiptContent } from "./model.ts";
 import type { ReceiptBranding } from "./store.ts";
@@ -101,11 +101,24 @@ test("test prints are marked twice; real receipts never are", () => {
   }
 });
 
-test("cash documents share the configured header", () => {
-  const changed = branding((content) => { content.header[0].value = "Nouveau nom"; });
+test("every document prints the same configured header and footer", () => {
+  const changed = branding((content) => {
+    content.header[0].value = "Nouveau nom";
+    content.footer = [createLine("custom", { value: "Pied publié", onStub: true }), createLine("custom", { value: "Lun-Sam 8h-17h" })];
+  });
   const entry = { entryId: "E1", date: "d", source: "s", category: "c", paymentMethod: "cash", receivedFrom: { name: "P", phone: "1" }, agent: "a", amount: 1 };
-  assert.match(buildCashEntryReceiptHtml(entry, changed), /Nouveau nom/);
-  assert.match(buildCashExpenseReceiptHtml({ expenseId: "X", date: "d", validatedDate: "d", reason: "r", recipientName: "n", recipientPhone: "1", amount: 1, paymentMethod: "cash", validatedBy: "v" }, changed), /Nouveau nom/);
+  const voucher = { expenseId: "X", date: "d", validatedDate: "d", reason: "r", recipientName: "n", recipientPhone: "1", amount: 1, paymentMethod: "cash", validatedBy: "v" };
+  const header = (html: string) => html.match(/<header.*?<\/header>/s)![0];
+  const footer = (html: string) => html.match(/<footer.*?<\/footer>/s)![0].match(/<div class="footer-line.*<\/div>/s)![0];
+  const full = [buildSaleReceiptHtml(receipt, changed), buildCashEntryReceiptHtml(entry, changed), buildCashExpenseReceiptHtml(voucher, changed)];
+  const stubs = [buildSaleStubHtml(receipt, changed), buildCashEntryStubHtml(entry, changed)];
+  assert.match(header(full[0]), /Nouveau nom.*839 336 794/s);
+  assert.match(footer(full[0]), /Pied publié.*Lun-Sam 8h-17h/s);
+  for (const documents of [full, stubs]) {
+    assert.equal(new Set(documents.map(header)).size, 1);
+    assert.equal(new Set(documents.map(footer)).size, 1);
+  }
+  assert.doesNotMatch(full.join(), /Merci pour votre confiance|preuve/);
 });
 
 test("lines are joined only to a visible text line", () => {

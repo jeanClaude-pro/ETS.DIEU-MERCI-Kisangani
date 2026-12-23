@@ -76,18 +76,7 @@ export default function TauxChange() {
 
       if (reponseActuel.ok) {
         const donneesActuel = await reponseActuel.json();
-        console.log('Données taux actuel:', donneesActuel); // Debug log
-        
-        // Handle different response structures
-        if (donneesActuel.rate) {
-          // If the response has a rate object (from POST response)
-          setTauxActuel(donneesActuel.rate);
-        } else if (donneesActuel._id) {
-          // If the response is the rate object itself
-          setTauxActuel(donneesActuel);
-        } else {
-          setTauxActuel(null);
-        }
+        setTauxActuel(Number.isFinite(donneesActuel?.rate) ? donneesActuel : null);
       } else {
         console.warn('Aucun taux actuel trouvé ou erreur de chargement');
         setTauxActuel(null);
@@ -102,7 +91,6 @@ export default function TauxChange() {
 
       if (reponseHistorique.ok) {
         const donneesHistorique = await reponseHistorique.json();
-        console.log('Données historique:', donneesHistorique); // Debug log
         setHistoriqueTaux(donneesHistorique.history || donneesHistorique || []);
       } else if (reponseHistorique.status === 403) {
         setError('Vous n\'avez pas la permission de voir l\'historique des taux');
@@ -154,7 +142,6 @@ export default function TauxChange() {
       });
 
       const data = await response.json();
-      console.log('Réponse mise à jour:', data); // Debug log
 
       if (response.ok) {
         setMessage('Taux de change mis à jour avec succès !');
@@ -263,7 +250,7 @@ export default function TauxChange() {
                   <div className="flex items-center gap-2 text-slate-600">
                     <User className="h-4 w-4 shrink-0 text-slate-400" aria-hidden="true" />
                     <dt>Défini par :</dt>
-                    <dd className="font-medium text-slate-900">{tauxActuel.createdBy?.username || 'Inconnu'}</dd>
+                    <dd className="font-medium text-slate-900">{(tauxActuel.createdBy ?? historiqueTaux.find((taux) => taux._id === tauxActuel._id)?.createdBy)?.username || 'Inconnu'}</dd>
                   </div>
                 </dl>
 

@@ -1,12 +1,12 @@
-import jsPDF from "jspdf";
+import type { jsPDF } from "jspdf";
 import type { LeftoverSale } from "../lib/localDb.ts";
 import { isValidBarcodeToken } from "../utils/barcodeId.ts";
 import { saleCodeFor } from "../utils/saleCode.ts";
 import {
   DEFAULT_RECEIPT_CONTENT, REGION_CODES, resolveLines, scopeForItems, scopeForRegionName,
-  type ReceiptConfigRef, type ReceiptLine,
+  type ReceiptConfigRef, type ReceiptLine, type ReceiptScope,
 } from "./receiptConfig/model.ts";
-import { DEFAULT_BRANDING, brandingForDate, brandingForSale, type ReceiptBranding } from "./receiptConfig/store.ts";
+import { DEFAULT_BRANDING, currentBranding, type ReceiptBranding } from "./receiptConfig/store.ts";
 
 const originalText = (id: string): string =>
   [...DEFAULT_RECEIPT_CONTENT.header, ...DEFAULT_RECEIPT_CONTENT.footer].find((line) => line.id === id)?.value ?? "";
@@ -514,10 +514,6 @@ const stubHeader = (branding: ReceiptBranding): string =>
 const footerLines = (branding: ReceiptBranding, keep: (line: ReceiptLine) => boolean = () => true, compact = false): string =>
   linesHtml(resolveLines(branding.content, branding.scope).footer.filter(keep), branding, "footer-line", compact);
 
-const thankYouLine = (branding: ReceiptBranding): string =>
-  linesHtml(resolveLines(branding.content, branding.scope).footer.filter((line) => line.type === "thankYou")
-    .map((line) => ({ ...line, bold: false })), branding, "footer-line", true);
-
 export const TEST_RECEIPT_MARK = "REÇU TEST — NON VALABLE";
 const testMark = (options: SaleDocumentOptions): string => (options.test ? `<div class="test-mark">${TEST_RECEIPT_MARK}</div>` : "");
 
@@ -676,7 +672,7 @@ export function buildCashEntryReceiptHtml(entry: CashEntryReceiptData, branding:
       ${fcEquivalent(entry.amount, entry.exchangeRate, "Taux du jour")}
     </section>
     <div class="signatures"><div><i></i><span>Le déposant</span></div><div><i></i><span>La caisse</span></div></div>
-    <footer class="footer"><strong>Entrée enregistrée</strong><br>Conservez ce reçu comme preuve de versement.${thankYouLine(branding)}</footer>
+    <footer class="footer"><strong>Entrée enregistrée</strong>${footerLines(branding)}</footer>
     ${promo()}
   </section>`;
   return buildThermalDocument("receipt", content);
@@ -693,7 +689,7 @@ export function buildCashEntryStubHtml(entry: CashEntryReceiptData, branding: Re
     <section class="totals" style="margin-top:1.2mm">
       <div class="net"><span>MONTANT REÇU</span><strong>${formatUsd(entry.amount)}</strong></div>
     </section>
-    <footer class="footer"><strong>Souche de caisse</strong><br>À conserver par la caisse</footer>
+    <footer class="footer"><strong>Souche de caisse</strong><br>À conserver par la caisse${footerLines(branding, (line) => line.onStub, true)}</footer>
     ${promo()}
   </section>`;
   return buildThermalDocument("stub", content);
@@ -736,7 +732,7 @@ export function buildCashExpenseReceiptHtml(expense: CashExpenseReceiptData, bra
       <div class="net"><span>MONTANT VERSÉ</span><strong>${formatUsd(expense.amount)}</strong></div>
     </section>
     <div class="signatures"><div><i></i><span>Le bénéficiaire</span></div><div><i></i><span>La caisse</span></div></div>
-    <footer class="footer"><strong>Sortie validée</strong><br>Bon à conserver par la caisse.</footer>
+    <footer class="footer"><strong>Sortie validée</strong>${footerLines(branding)}</footer>
     ${promo()}
   </section>`;
   return buildThermalDocument("receipt", content);
@@ -905,26 +901,27 @@ export async function printHtmlDocumentsSequentially(documents: readonly string[
   }
 }
 
+/** The region of the whole sale, as recorded; older sales: from their items. */
+const saleScope = (receipt: SaleReceiptData): ReceiptScope =>
+  receipt.receiptConfig?.scope ?? scopeForItems(receipt.items);
+
 export async function printSaleReceiptInBrowser(
   receipt: SaleReceiptData,
   documents: readonly PrintDocumentKind[] = ["receipt", "stub"],
 ): Promise<void> {
   validateSaleReceipt(receipt);
-  const branding = await brandingForSale(receipt.receiptConfig);
+  const branding = await currentBranding(saleScope(receipt));
   const htmlDocuments = documents.map((document) =>
     document === "receipt" ? buildSaleReceiptHtml(receipt, branding) : buildSaleStubHtml(receipt, branding));
   await printHtmlDocumentsSequentially(htmlDocuments);
 }
 
-/**
- * Prints cash-entry receipts or vouchers with the configuration that was in
- * service on the document's date, for the region it belongs to.
- */
+/** Prints cash-entry receipts or vouchers with the published configuration. */
 export async function printCashDocuments(
-  document: { date?: string | Date; region?: string },
+  document: { region?: string },
   build: (branding: ReceiptBranding) => string[],
 ): Promise<void> {
-  const branding = await brandingForDate(document.date, scopeForRegionName(document.region));
+  const branding = await currentBranding(scopeForRegionName(document.region));
   await printHtmlDocumentsSequentially(build(branding));
 }
 
@@ -996,25 +993,36 @@ function textPicture(text: string, sizePt: number, bold: boolean): PdfLogo | nul
   return { source: canvas.toDataURL("image/png"), width: canvas.width * mmPerPixel * fit, height: canvas.height * mmPerPixel * fit };
 }
 
-/** PDF export uses the same normalized saved transaction and includes its stub. */
-export async function downloadSaleReceiptAndStubPdf(receipt: SaleReceiptData): Promise<void> {
-  validateSaleReceipt(receipt);
-  const branding = await brandingForSale(receipt.receiptConfig);
-  const printed = resolveLines(branding.content, branding.scope);
-  const pdfLogos = await loadPdfLogos(branding);
-  const pdfTopAllowanceMm = 4;
-  const pdfBottomAllowanceMm = 2.5;
-  const draftPageHeightMm = THERMAL_PAGE_MAX_MM;
-  let doc = new jsPDF({ orientation: "portrait", unit: "mm", format: [80, draftPageHeightMm] });
+const PDF_TOP_MM = 4;
+const PDF_BOTTOM_MM = 2.5;
+const PDF_SIZE: Record<ReceiptLine["size"], number> = { small: 6, normal: 7, large: 8, xlarge: 10 };
+
+// jsPDF's built-in fonts have no narrow no-break space: use plain spaces.
+const pdfFc = (amount: number): string => formatFc(amount).replace(/[\u202f\u00a0]/g, " ");
+
+/** Drawing helpers shared by every 80 mm PDF: same header, footer and type. */
+function pdfPen(doc: jsPDF, logos: Map<string, PdfLogo>) {
   const left = 5;
   const right = 75;
-  let y = pdfTopAllowanceMm;
+  let y = PDF_TOP_MM;
   const line = () => { doc.line(left, y, right, y); y += 4; };
   const text = (value: string, size = 8, bold = false) => {
     doc.setFont("courier", bold ? "bold" : "normal");
     doc.setFontSize(size);
     doc.text(value, left, y);
     y += size <= 8 ? 4 : 5;
+  };
+  const wrap = (value: string, width: number) => doc.splitTextToSize(value, width) as string[];
+  const paragraph = (value: string) => {
+    const picture = textPicture(value, 8, false);
+    if (picture) {
+      doc.addImage(picture.source, left, y - picture.height * .7, picture.width, picture.height);
+      y += Math.max(4, picture.height);
+      return;
+    }
+    doc.setFont("courier", "normal");
+    doc.setFontSize(8);
+    (doc.splitTextToSize(value, 68) as string[]).forEach((part) => text(part));
   };
   const centered = (value: string, size = 9, bold = false) => {
     doc.setFont("courier", bold ? "bold" : "normal");
@@ -1030,29 +1038,17 @@ export async function downloadSaleReceiptAndStubPdf(receipt: SaleReceiptData): P
     y += bold ? 5 : 4;
   };
 
-  // jsPDF's built-in fonts have no narrow no-break space: use plain spaces.
-  const pdfFc = (amount: number): string => formatFc(amount).replace(/[\u202f\u00a0]/g, " ");
-  const netRows = () => {
-    if (receipt.exchangeRate) {
-      row("NET A PAYER", pdfFc(receipt.total * receipt.exchangeRate), true);
-      row("Equivalent en $", pdfMoney(receipt.total));
-      text(`Taux applique : 1 USD = ${pdfFc(receipt.exchangeRate)}`, 7);
-    } else {
-      row("NET A PAYER", pdfMoney(receipt.total), true);
-    }
-  };
   const promoLines = () => {
     const lines = doc.splitTextToSize(SALE_SYSTEM_PROMO.replace("\n", " "), 68) as string[];
     lines.forEach((promotionLine) => centered(promotionLine, 7, true));
   };
 
-  const PDF_SIZE: Record<ReceiptLine["size"], number> = { small: 6, normal: 7, large: 8, xlarge: 10 };
   const configuredLines = (lines: readonly ReceiptLine[], compact = false) => {
     const place = (align: ReceiptLine["align"], width: number) => (align === "left" ? left : align === "right" ? right - width : 40 - width / 2);
     for (const group of groupReceiptLines(lines)) {
       const [first] = group;
       if (first.type === "logo") {
-        const logo = pdfLogos.get(first.value);
+        const logo = logos.get(first.value);
         if (!logo) continue;
         doc.addImage(logo.source, place(first.align, logo.width), y - 1.5, logo.width, logo.height);
         y += logo.height + 2.5;
@@ -1079,8 +1075,48 @@ export async function downloadSaleReceiptAndStubPdf(receipt: SaleReceiptData): P
     y += .8;
   };
 
-  const renderReceiptPage = (): number => {
-    y = pdfTopAllowanceMm;
+  return { line, text, paragraph, centered, wrap, row, promoLines, configuredLines, position: () => y };
+}
+
+type PdfPen = ReturnType<typeof pdfPen>;
+
+/** Loaded for the first PDF only, so that the sale screen opens faster. */
+export const loadPdfLibrary = () => import("jspdf").catch((cause: unknown) => {
+  throw new Error("Le module PDF n'a pas pu être chargé. Rechargez la page puis réessayez.", { cause });
+});
+
+/** Each page is measured with jsPDF's real wrapping, then cut to its content. */
+async function saveThermalPdf(fileName: string, branding: ReceiptBranding, pages: ((pen: PdfPen) => void)[]): Promise<void> {
+  const [{ jsPDF }, logos] = await Promise.all([loadPdfLibrary(), loadPdfLogos(branding)]);
+  const heights = pages.map((draw) => {
+    const pen = pdfPen(new jsPDF({ orientation: "portrait", unit: "mm", format: [80, THERMAL_PAGE_MAX_MM] }), logos);
+    draw(pen);
+    return Math.ceil((pen.position() + PDF_BOTTOM_MM) * 10) / 10;
+  });
+  const doc = new jsPDF({ orientation: "portrait", unit: "mm", format: [80, heights[0]] });
+  pages.forEach((draw, index) => {
+    if (index > 0) doc.addPage([80, heights[index]], "portrait");
+    draw(pdfPen(doc, logos));
+  });
+  doc.save(fileName);
+}
+
+/** PDF export uses the same normalized saved transaction and includes its stub. */
+export async function downloadSaleReceiptAndStubPdf(receipt: SaleReceiptData): Promise<void> {
+  validateSaleReceipt(receipt);
+  const branding = await currentBranding(saleScope(receipt));
+  const printed = resolveLines(branding.content, branding.scope);
+  const netRows = ({ row, text }: PdfPen) => {
+    if (receipt.exchangeRate) {
+      row("NET A PAYER", pdfFc(receipt.total * receipt.exchangeRate), true);
+      row("Equivalent en $", pdfMoney(receipt.total));
+      text(`Taux applique : 1 USD = ${pdfFc(receipt.exchangeRate)}`, 7);
+    } else {
+      row("NET A PAYER", pdfMoney(receipt.total), true);
+    }
+  };
+  const renderReceiptPage = (pen: PdfPen) => {
+    const { line, text, centered, row, wrap, promoLines, configuredLines } = pen;
     configuredLines(printed.header);
     line();
     centered("RECU DE VENTE", 9, true);
@@ -1094,7 +1130,7 @@ export async function downloadSaleReceiptAndStubPdf(receipt: SaleReceiptData): P
     centered("DETAIL DES ARTICLES (USD)", 8, true);
 
     receipt.items.forEach((item, index) => {
-      const names = doc.splitTextToSize(`${index + 1}. ${printedItemName(item)}`, 68) as string[];
+      const names = wrap(`${index + 1}. ${printedItemName(item)}`, 68);
       names.forEach((name) => text(name, 8, true));
       row(`${item.quantity}${item.unit ? ` ${item.unit}` : ""} x ${pdfMoney(item.unitPrice)}`, pdfMoney(item.lineTotal));
     });
@@ -1104,15 +1140,14 @@ export async function downloadSaleReceiptAndStubPdf(receipt: SaleReceiptData): P
     if (receipt.transportCost > 0) row("Transport", pdfMoney(receipt.transportCost));
     if (receipt.tax > 0) row("Taxes", pdfMoney(receipt.tax));
     if (receipt.otherCharges > 0) row("Autres frais", pdfMoney(receipt.otherCharges));
-    netRows();
+    netRows(pen);
     line();
     configuredLines(printed.footer);
     promoLines();
-    return y;
   };
 
-  const renderStubPage = (): number => {
-    y = pdfTopAllowanceMm;
+  const renderStubPage = (pen: PdfPen) => {
+    const { text, centered, row, wrap, promoLines, configuredLines } = pen;
     centered("SOUCHE CAISSE - VENTE", 9, true);
     configuredLines(printed.header.filter((entry) => entry.onStub), true);
     text(`N° de recu: ${receipt.reference}`);
@@ -1122,26 +1157,45 @@ export async function downloadSaleReceiptAndStubPdf(receipt: SaleReceiptData): P
     text(`Paiement: ${paymentLabel(receipt.paymentMethod)}`);
     centered("ARTICLES (USD)", 8, true);
     receipt.items.forEach((item) => {
-      const names = doc.splitTextToSize(`${item.quantity} x ${printedItemName(item)}`, 58) as string[];
+      const names = wrap(`${item.quantity} x ${printedItemName(item)}`, 58);
       names.forEach((name) => text(name, 7));
       row("", pdfMoney(item.lineTotal));
     });
-    netRows();
+    netRows(pen);
     centered("SOUCHE DE CAISSE", 8, true);
     centered("A conserver", 7);
     configuredLines(printed.footer.filter((entry) => entry.onStub), true);
     promoLines();
-    return y;
   };
 
-  // Measure with jsPDF's real wrapping before creating the final pages. This
-  // keeps every variable-length receipt close to its actual rendered content.
-  const receiptPageHeight = Math.ceil((renderReceiptPage() + pdfBottomAllowanceMm) * 10) / 10;
-  const stubPageHeight = Math.ceil((renderStubPage() + pdfBottomAllowanceMm) * 10) / 10;
-  doc = new jsPDF({ orientation: "portrait", unit: "mm", format: [80, receiptPageHeight] });
-  renderReceiptPage();
-  doc.addPage([80, stubPageHeight], "portrait");
-  renderStubPage();
+  await saveThermalPdf(`recu-${receipt.reference}.pdf`, branding, [renderReceiptPage, renderStubPage]);
+}
 
-  doc.save(`recu-${receipt.reference}.pdf`);
+/** The depositor's cash-entry receipt as a PDF, like the printed one. */
+export async function downloadCashEntryPdf(entry: CashEntryReceiptData): Promise<void> {
+  const branding = await currentBranding(scopeForRegionName(entry.region));
+  const printed = resolveLines(branding.content, branding.scope);
+  await saveThermalPdf(`entree-${entry.entryId}.pdf`, branding, [({ line, paragraph, centered, row, promoLines, configuredLines }) => {
+    configuredLines(printed.header);
+    line();
+    centered("RECU D'ENTREE DE CAISSE", 9, true);
+    paragraph(`N° de recu: ${entry.entryId}`);
+    entryRows(entry).forEach(([label, value]) => { if (value) paragraph(`${label}: ${value}`); });
+    if (entry.description) paragraph(`Motif: ${entry.description}`);
+    line();
+    row("MONTANT RECU", pdfMoney(entry.amount), true);
+    line();
+    centered("Entrée enregistrée", 8, true);
+    configuredLines(printed.footer);
+    promoLines();
+  }]);
+}
+
+/** Shop name and details for report headings, from the published header. */
+export async function currentShopIdentity(): Promise<{ name: string; details: string[] }> {
+  const { content, scope } = await currentBranding("general");
+  const lines = resolveLines(content, scope).header.filter((line) => line.type !== "logo");
+  const title = lines.find((line) => line.type === "businessName") ?? lines[0];
+  const oneLine = (line: ReceiptLine): string => receiptLineText(line).replace(/\s*\n\s*/g, " ");
+  return { name: title ? oneLine(title) : "", details: lines.filter((line) => line !== title).map(oneLine) };
 }

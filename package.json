@@ -7,7 +7,7 @@
     "dev": "vite",
     "build": "tsc -b && vite build",
     "lint": "eslint .",
-    "test": "node --experimental-strip-types --test src/utils/regionalSales.test.ts src/utils/barcodeId.test.ts src/services/printService.test.ts src/components/navigationConfig.test.ts src/lib/localDb.test.ts src/services/authStateMachine.test.ts src/services/leftoverSales.test.ts src/services/unconfirmedSale.test.ts src/services/connectivityService.test.ts src/utils/csv.test.ts src/services/cashflowInsights.test.ts src/utils/saleCode.test.ts src/services/sessionPolicy.test.ts src/services/receiptConfig/model.test.ts src/services/receiptConfig/store.test.ts src/services/receiptConfig/render.test.ts",
+    "test": "node --experimental-strip-types --test src/utils/regionalSales.test.ts src/utils/barcodeId.test.ts src/services/printService.test.ts src/components/navigationConfig.test.ts src/lib/localDb.test.ts src/services/authStateMachine.test.ts src/services/leftoverSales.test.ts src/services/unconfirmedSale.test.ts src/services/connectivityService.test.ts src/utils/csv.test.ts src/services/cashflowInsights.test.ts src/utils/saleCode.test.ts src/services/sessionPolicy.test.ts src/services/theme.test.ts src/utils/lazyPage.test.ts src/services/receiptConfig/model.test.ts src/services/receiptConfig/store.test.ts src/services/receiptConfig/render.test.ts",
     "preview": "vite preview"
   },
   "dependencies": {

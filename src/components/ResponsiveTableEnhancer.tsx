@@ -19,10 +19,14 @@ export default function ResponsiveTableEnhancer() {
       });
     };
     enhance();
-    const observer = new MutationObserver(enhance);
+    // One pass per frame, however many rows change together.
+    let frame = 0;
+    const observer = new MutationObserver(() => {
+      frame ||= requestAnimationFrame(() => { frame = 0; enhance(); });
+    });
     const main = document.querySelector(".app-main");
     if (main) observer.observe(main, { childList: true, subtree: true });
-    return () => observer.disconnect();
+    return () => { observer.disconnect(); cancelAnimationFrame(frame); };
   }, [location.pathname]);
   return null;
 }

@@ -8,6 +8,7 @@ import "react-toastify/dist/ReactToastify.css";
 import { ArrowRight, Eye, EyeOff, Lock, Mail, ShieldCheck } from "lucide-react";
 import { Alert } from "../../components/ui";
 
+import ThemeButton from "../../components/ThemeButton";
 import { useAuth } from "../../hooks/useAuth";
 import { useNavigate } from "react-router-dom";
 import { login as loginApi } from "../../services/authService";
@@ -69,10 +70,11 @@ const LoginPage = () => {
   };
 
   return (
-    <div className="flex min-h-dvh items-center justify-center bg-slate-100 px-4 py-6 [background-image:radial-gradient(ellipse_at_top,rgb(219_234_254/.7),transparent_60%)] sm:px-6 sm:py-10" style={{ paddingTop: "max(1.5rem, env(safe-area-inset-top))", paddingBottom: "max(1.5rem, env(safe-area-inset-bottom))" }}>
+    <div className="flex min-h-dvh items-center justify-center bg-[var(--login-bg)] px-4 py-6 [background-image:radial-gradient(ellipse_at_top,var(--login-glow),transparent_60%)] sm:px-6 sm:py-10" style={{ paddingTop: "max(1.5rem, env(safe-area-inset-top))", paddingBottom: "max(1.5rem, env(safe-area-inset-bottom))" }}>
+      <ThemeButton className="fixed right-3 top-[max(.75rem,env(safe-area-inset-top))]" />
       <div className="grid w-full max-w-[26rem] overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xl shadow-slate-900/5 md:max-w-4xl md:grid-cols-[minmax(0,1fr)_minmax(0,1.05fr)]">
         {/* Brand panel — tablets and laptops */}
-        <section className="relative hidden flex-col justify-between gap-10 bg-slate-900 p-8 text-white md:flex lg:p-10" aria-label="Identité de la boutique">
+        <section className="relative hidden flex-col justify-between gap-10 always-dark bg-slate-900 p-8 text-white md:flex lg:p-10" aria-label="Identité de la boutique">
           <div className="flex items-center gap-3">
             <span className="grid h-11 w-11 shrink-0 place-items-center overflow-hidden rounded-lg bg-white">
               <img src="/Mrcleanlogo.png" alt="" className="h-full w-full object-contain" />
@@ -100,7 +102,7 @@ const LoginPage = () => {
         <section className="flex min-w-0 flex-col">
           <div className="flex-1 px-5 py-7 sm:px-8 sm:py-9 lg:px-10">
             <div className="mb-7 flex flex-col items-center text-center md:hidden">
-              <span className="grid h-20 w-20 place-items-center overflow-hidden rounded-xl border border-slate-200 bg-white p-1.5 shadow-sm">
+              <span className="grid h-20 w-20 place-items-center overflow-hidden rounded-xl border border-slate-200 always-white bg-white p-1.5 shadow-sm">
                 <img src="/Mrcleanlogo.png" alt="Logo de la boutique" className="h-full w-full object-contain" />
               </span>
               <p className="mt-3 text-[11px] font-semibold uppercase tracking-[0.16em] text-blue-700">C’EST DIEU QUI PARTAGE</p>

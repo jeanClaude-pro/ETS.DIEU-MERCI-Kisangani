@@ -223,7 +223,7 @@ export default function ReceiptSettings() {
     if (!config || !content || stopOnErrors()) return;
     setConfirm({
       title: "Publier les modifications ?", action: "Publier les modifications",
-      text: <><p>Les prochains reçus utiliseront cette configuration, y compris sur les autres caisses dès leur prochaine connexion.</p><p>Les reçus déjà émis gardent leur présentation d'origine lors d'une réimpression.</p></>,
+      text: <><p>Tous les reçus, souches, bons et PDF utiliseront cet en-tête et ce pied de page, sur toutes les caisses.</p><p>Les anciens reçus réimprimés auront aussi cette présentation. Leurs articles, montants, dates et numéros ne changent pas.</p></>,
       run: () => act(async () => {
         let current = config;
         if (dirty || !config.draft) { current = await saveReceiptDraft(tidyContent(content), config.revision); accept(current); }
@@ -405,7 +405,7 @@ export default function ReceiptSettings() {
           <Section id="regions" title="Configuration régionale" description="Coordonnées propres à Butembo ou à la Chine." badge={overriddenIds.size > 0 && <span className="ui-badge ui-badge-info">Active</span>} open={sections.has("regions")} onToggle={toggle("regions")}>
             <RegionPanel content={content} region={region} onRegion={(code) => { setRegion(code); setScope(code); }} errors={errors} logos={logos} disabled={!online} customCount={customs.length} onOverride={override} onAddRegional={addRegional} />
           </Section>
-          <Section id="history" title="Historique des versions" description="Chaque publication est conservée pour réimprimer les anciens reçus." open={sections.has("history")} onToggle={toggle("history")}>
+          <Section id="history" title="Historique des versions" description="Chaque publication est conservée : vous pouvez la consulter ou la reprendre." open={sections.has("history")} onToggle={toggle("history")}>
             <HistoryPanel publishedVersion={config.published.version} disabled={busy || !online} onPreview={previewVersion} onRestore={restore} />
             <div className="mt-4 border-t border-slate-200 pt-4">
               <button type="button" className="ui-btn ui-btn-danger-outline" disabled={busy || !online} onClick={() => restore(INITIAL_VERSION)}><RotateCcw /> Réinitialiser les paramètres</button>

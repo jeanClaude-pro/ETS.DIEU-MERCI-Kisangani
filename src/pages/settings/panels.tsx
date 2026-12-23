@@ -30,7 +30,7 @@ function LogoUpload({ hasLogo, disabled, onUploaded }: { hasLogo: boolean; disab
 }
 
 const LogoImage = ({ source, muted }: { source?: string; muted?: boolean }) => (
-  <div className="grid min-h-28 place-items-center rounded-lg border border-slate-200 bg-white p-3">
+  <div className="grid min-h-28 place-items-center rounded-lg border border-slate-200 always-white bg-white p-3">
     {source ? <img src={source} alt="Logo imprimé sur le reçu" className={cx("max-h-28 max-w-full object-contain", muted && "opacity-40")} /> : <span className="text-sm text-slate-500">Aucun logo</span>}
   </div>
 );

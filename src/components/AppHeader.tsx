@@ -3,6 +3,7 @@ import { Eye, MapPin } from "lucide-react";
 import { REGION_SCOPE_LABELS, regionScopeOf } from "../hooks/useRegionScope";
 import { navigationSections } from "./navigationConfig";
 import { ConnectionChip } from "./ConnectionStatus";
+import ThemeButton from "./ThemeButton";
 import { useAuth } from "../hooks/useAuth";
 
 const navigationItems = navigationSections.flatMap((section) => section.items);
@@ -37,6 +38,7 @@ export default function AppHeader() {
           </span>
         )}
         <ConnectionChip />
+        <ThemeButton />
       </div>
     </header>
   );

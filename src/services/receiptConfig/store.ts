@@ -1,9 +1,8 @@
-// Device side of the published receipt configuration: kept in IndexedDB so
-// a receipt prints without extra requests. Versions are
-// immutable, so a cached one never needs to be checked again.
+// Device side of the published receipt configuration. The latest published
+// version applies to every receipt, including reprints of older documents.
 import { localDb, type CachedReceiptConfig } from "../../lib/localDb.ts";
 import { serverUrl } from "../../utils/constants/index.ts";
-import { DEFAULT_RECEIPT_CONTENT, INITIAL_VERSION, type ReceiptConfigRef, type ReceiptContent, type ReceiptScope } from "./model.ts";
+import { DEFAULT_RECEIPT_CONTENT, INITIAL_VERSION, type ReceiptContent, type ReceiptScope } from "./model.ts";
 
 export interface ReceiptLogo { id: string; dataUrl: string; width?: number; height?: number; bytes?: number }
 
@@ -81,47 +80,20 @@ async function brandingFrom(row: CachedReceiptConfig, scope: ReceiptScope): Prom
   return { content: row.content, scope, logos: Object.fromEntries(logos.map((logo) => [logo.id, logo.dataUrl])) };
 }
 
-// A version cached for a region-limited account lacks the other region's part.
-const covers = (row: CachedReceiptConfig, scope: ReceiptScope): boolean =>
-  row.audience === "all" || scope === "general" || row.audience === scope;
+const REFRESH_PATIENCE_MS = 3_000;
 
 /**
- * The exact configuration a sale was issued with. A sale without reference
- * predates this module and uses the original receipt (version 1).
+ * The published configuration, for every receipt: new sale, reprint, stub,
+ * cash entry, voucher or PDF. The server is asked first, so a version
+ * published a moment ago on another till is used at once. If it doesn't
+ * answer in time, the last version this device received is printed.
  */
-export async function brandingForSale(ref: ReceiptConfigRef | undefined): Promise<ReceiptBranding> {
-  const version = ref?.version ?? INITIAL_VERSION;
-  if (version === INITIAL_VERSION) return DEFAULT_BRANDING;
-  const scope = ref!.scope;
-  const cached = await localDb.receiptConfigs.get(version);
-  if (cached && covers(cached, scope)) return brandingFrom(cached, scope);
-  let payload: ReceiptConfigPayload;
-  try {
-    payload = await request(`/versions/${version}`);
-  } catch (cause) {
-    // Printing today's header on an old receipt would misstate it.
-    throw new Error("La présentation d'origine de ce reçu n'est pas encore sur cet appareil. Connectez-vous à Internet puis réimprimez.", { cause });
-  }
-  await cacheReceiptConfig(payload);
-  return brandingFrom((await localDb.receiptConfigs.get(version))!, scope);
-}
-
-/**
- * Cash entries and vouchers carry no reference: they use the version that
- * was in service on their date. If unreachable, the closest one known here.
- */
-export async function brandingForDate(at: string | Date | undefined, scope: ReceiptScope): Promise<ReceiptBranding> {
-  const moment = at ? new Date(at) : new Date();
-  const iso = Number.isNaN(moment.getTime()) ? new Date().toISOString() : moment.toISOString();
-  const currentVersion = await currentReceiptVersion();
-  const current = await localDb.receiptConfigs.get(currentVersion);
-  if (current && covers(current, scope) && current.effectiveFrom <= iso) return brandingFrom(current, scope);
-  try {
-    const payload = await request(`/effective?at=${encodeURIComponent(iso)}`);
-    await cacheReceiptConfig(payload);
-    const row = await localDb.receiptConfigs.get(payload.version);
-    if (row) return brandingFrom(row, scope);
-  } catch { /* unreachable: use what this device knows */ }
-  const known = (await localDb.receiptConfigs.toArray()).filter((row) => covers(row, scope) && row.effectiveFrom <= iso).sort((a, b) => b.version - a.version)[0];
-  return known ? brandingFrom(known, scope) : { ...DEFAULT_BRANDING, scope };
+export async function currentBranding(scope: ReceiptScope): Promise<ReceiptBranding> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  // Browsers only allow the print window a few seconds after the click.
+  const patience = new Promise<void>((resolve) => { timer = setTimeout(resolve, REFRESH_PATIENCE_MS); });
+  await Promise.race([refreshReceiptConfig().catch(() => undefined), patience]);
+  clearTimeout(timer);
+  const row = await localDb.receiptConfigs.get(await currentReceiptVersion());
+  return row ? brandingFrom(row, scope) : { ...DEFAULT_BRANDING, scope };
 }

@@ -13,7 +13,6 @@ import {
   formatReceiptDate,
   type CashEntryReceiptData,
 } from "../services/printService";
-import { refreshReceiptConfig } from "../services/receiptConfig/store";
 
 interface Entry {
   _id: string;
@@ -217,11 +216,10 @@ export default function Entry() {
   // HTML/CSS document.
   useEffect(() => {
     if (!receiptData) return;
-    // Just recorded online: pick up a configuration published moments ago.
-    void refreshReceiptConfig().catch(() => undefined).then(() => printCashDocuments({ region: receiptData.region }, (branding) => [
+    void printCashDocuments({ region: receiptData.region }, (branding) => [
       buildCashEntryReceiptHtml(receiptData, branding),
       buildCashEntryStubHtml(receiptData, branding),
-    ])).catch((printError: unknown) => {
+    ]).catch((printError: unknown) => {
       setError(printError instanceof Error ? printError.message : "Échec de l'impression.");
     });
   }, [receiptData]);

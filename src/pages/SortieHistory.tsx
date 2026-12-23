@@ -797,8 +797,7 @@ export default function SortieHistory() {
         notes: expense.notes,
         region: expense.region,
       };
-      // Dated by its validation: that is when the voucher is issued.
-      void printCashDocuments({ date: expense.validatedAt || expense.createdAt, region: expense.region }, (branding) => [
+      void printCashDocuments({ region: expense.region }, (branding) => [
         buildCashExpenseReceiptHtml(voucher, branding),
       ]).catch((printError: unknown) => {
         setError(printError instanceof Error ? printError.message : "Échec de l'impression.");

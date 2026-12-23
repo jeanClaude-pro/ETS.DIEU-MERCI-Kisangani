@@ -161,7 +161,7 @@ export default function Sidebar() {
         <button
           type="button"
           onClick={toggleSidebar}
-          className="fixed left-4 top-4 z-50 grid h-11 w-11 place-items-center rounded-lg bg-slate-900 text-white shadow-lg lg:hidden"
+          className="always-dark fixed left-4 top-4 z-50 grid h-11 w-11 place-items-center rounded-lg bg-slate-900 text-white shadow-lg lg:hidden"
           aria-label={isMobileOpen ? "Fermer le menu" : "Ouvrir le menu"}
         >
           {isMobileOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
@@ -170,7 +170,7 @@ export default function Sidebar() {
 
       {/* Mobile overlay backdrop */}
       <AnimatePresence>
-        {isMobile && isMobileOpen && <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="fixed inset-0 z-40 bg-slate-950/50 lg:hidden" onClick={() => setIsMobileOpen(false)} />}
+        {isMobile && isMobileOpen && <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="always-dark fixed inset-0 z-40 bg-slate-950/50 lg:hidden" onClick={() => setIsMobileOpen(false)} />}
       </AnimatePresence>
 
       {/* Sidebar — always fixed so main content margin controls spacing */}
@@ -182,7 +182,7 @@ export default function Sidebar() {
           x: isMobile ? (isMobileOpen ? 0 : -280) : 0,
         }}
         transition={{ duration: 0.25, ease: "easeInOut" }}
-        className="z-50 flex h-screen flex-col overflow-hidden border-r border-slate-800 bg-slate-900 text-slate-300"
+        className="always-dark z-50 flex h-screen flex-col overflow-hidden border-r border-slate-800 bg-slate-900 text-slate-300"
         style={{ position: "fixed", top: 0, left: 0, touchAction: "pan-y" }}
         aria-label="Navigation principale"
       >

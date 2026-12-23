@@ -1,5 +1,6 @@
 import { Navigate, useNavigate } from "react-router-dom";
 import { LogOut, ShieldAlert } from "lucide-react";
+import ThemeButton from "../components/ThemeButton";
 import { useAuth } from "../hooks/useAuth";
 import { permittedNavigationItems } from "../components/navigationConfig";
 import { ROLE_PROFILE } from "../utils/roles";
@@ -19,6 +20,7 @@ export default function Landing() {
 
   return (
     <div className="grid min-h-dvh place-items-center bg-slate-50 px-4">
+      <ThemeButton className="fixed right-3 top-3" />
       <div className="ui-card max-w-sm p-6 text-center">
         <span className="mx-auto grid h-11 w-11 place-items-center rounded-lg bg-amber-50 text-amber-700"><ShieldAlert className="h-5 w-5" aria-hidden="true" /></span>
         <h1 className="mt-3 text-base font-semibold text-slate-900">Aucun module autorisé</h1>

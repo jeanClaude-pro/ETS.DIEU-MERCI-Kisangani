@@ -2,9 +2,8 @@ import "fake-indexeddb/auto";
 import test, { beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { localDb } from "../../lib/localDb.ts";
-import { normalizeSaleReceipt } from "../printService.ts";
 import { DEFAULT_RECEIPT_CONTENT, resolveLines, type ReceiptContent } from "./model.ts";
-import { brandingForDate, brandingForSale, cacheReceiptConfig, currentReceiptVersion, refreshReceiptConfig, type ReceiptBranding } from "./store.ts";
+import { cacheReceiptConfig, currentBranding, currentReceiptVersion, refreshReceiptConfig, type ReceiptBranding } from "./store.ts";
 
 const requests: string[] = [];
 let answer: (url: string) => unknown = () => null;
@@ -32,9 +31,9 @@ beforeEach(async () => {
 
 test("a device that never received a configuration prints the original receipt", async () => {
   assert.equal(await currentReceiptVersion(), 1);
-  assert.equal(phoneOf(await brandingForSale({ version: 1, scope: "Bbbb" })), "+243 839 336 794");
-  assert.equal(phoneOf(await brandingForSale(undefined)), "+243 839 336 794");
-  assert.equal(requests.length, 0);
+  const branding = await currentBranding("Bbbb");
+  assert.equal(phoneOf(branding), "+243 839 336 794");
+  assert.equal(branding.scope, "Bbbb");
 });
 
 test("refresh downloads once, then only asks whether something changed", async () => {
@@ -50,48 +49,40 @@ test("refresh downloads once, then only asks whether something changed", async (
   assert.equal(await currentReceiptVersion(), 3);
 });
 
-test("without a connection the last configuration stays available, with its logo", async () => {
+test("without an answer the last configuration stays available, with its logo", async () => {
   await cacheReceiptConfig(payload(2, "+243 222 222 222"), { current: true });
   await assert.rejects(() => refreshReceiptConfig());
-  const branding = await brandingForSale({ version: await currentReceiptVersion(), scope: "general" });
+  const branding = await currentBranding("general");
   assert.equal(phoneOf(branding), "+243 222 222 222");
   assert.equal(branding.logos[LOGO.id], LOGO.dataUrl);
 });
 
-test("a sale keeps the version it was printed with after a newer one arrives", async () => {
+test("a version published on another till is used for the very next print", async () => {
   await cacheReceiptConfig(payload(2, "+243 222 222 222"), { current: true });
-  const receipt = normalizeSaleReceipt({
-    saleCode: "V-1", items: [{ name: "A", quantity: 1, price: 1, total: 1, regionCode: "Bbbb" }], total: 1,
-    receiptConfig: { version: await currentReceiptVersion(), scope: "Bbbb" },
-  });
-  await cacheReceiptConfig(payload(3, "+243 333 333 333"), { current: true });
-  assert.equal(await currentReceiptVersion(), 3);
-  assert.equal(phoneOf(await brandingForSale(receipt.receiptConfig)), "+243 222 222 222");
-  assert.equal(requests.length, 0);
+  answer = () => payload(3, "+243 333 333 333");
+  assert.equal(phoneOf(await currentBranding("general")), "+243 333 333 333");
+  assert.match(requests[0], /\/current\?known=2/);
 });
 
-test("a version this device lacks is fetched; without a connection, reprinting stops instead of using another header", async () => {
-  await assert.rejects(() => brandingForSale({ version: 5, scope: "general" }), /présentation d'origine/);
-  answer = () => payload(5, "+243 555 555 555");
-  assert.equal(phoneOf(await brandingForSale({ version: 5, scope: "general" })), "+243 555 555 555");
-  answer = () => null;
-  assert.equal(phoneOf(await brandingForSale({ version: 5, scope: "general" })), "+243 555 555 555");
-  assert.equal(await currentReceiptVersion(), 1, "a historical version never becomes the live one");
+test("a server that hangs delays a print by three seconds at most", async () => {
+  await cacheReceiptConfig(payload(2, "+243 222 222 222"), { current: true });
+  const original = globalThis.fetch;
+  let release = () => {};
+  globalThis.fetch = (() => new Promise((_, reject) => { release = () => reject(new Error("late")); })) as unknown as typeof fetch;
+  const started = Date.now();
+  assert.equal(phoneOf(await currentBranding("general")), "+243 222 222 222");
+  assert.ok(Date.now() - started < 4_000);
+  release();
+  globalThis.fetch = original;
+  await new Promise((resolve) => setTimeout(resolve, 0));
 });
 
-test("a copy limited to one region is not reused for the other", async () => {
-  await cacheReceiptConfig(payload(2, "+243 222 222 222", { audience: "Bbbb" }), { current: true });
-  assert.equal(phoneOf(await brandingForSale({ version: 2, scope: "Bbbb" })), "+243 222 222 222");
-  await assert.rejects(() => brandingForSale({ version: 2, scope: "Cnnn" }));
-});
-
-test("cash documents use the configuration in service on their date", async () => {
-  await cacheReceiptConfig(payload(3, "+243 333 333 333"), { current: true });
-  assert.equal(phoneOf(await brandingForDate("2026-05-01T00:00:00.000Z", "general")), "+243 333 333 333");
-  assert.equal(requests.length, 0);
-  answer = () => payload(2, "+243 222 222 222");
-  assert.equal(phoneOf(await brandingForDate("2026-02-15T00:00:00.000Z", "general")), "+243 222 222 222");
-  assert.match(requests[0], /effective\?at=2026-02-15/);
+test("regional lines apply to that region only", async () => {
+  const regional = payload(2, "+243 222 222 222");
+  regional.content.regions.Cnnn = [{ lineId: "phone", label: "Tél.", value: "+86 111 111 111", visible: true }] as ReceiptContent["regions"]["Cnnn"];
+  await cacheReceiptConfig(regional, { current: true });
+  assert.equal(phoneOf(await currentBranding("Cnnn")), "+86 111 111 111");
+  assert.equal(phoneOf(await currentBranding("Bbbb")), "+243 222 222 222");
 });
 
 test("late answers never step back, and malformed ones are refused", async () => {

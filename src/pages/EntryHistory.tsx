@@ -20,12 +20,12 @@ import {
   X,
 } from "lucide-react";
 import { Alert, EmptyState, LoadingState, MetricCard, PageHeader } from "../components/ui";
-import jsPDF from "jspdf";
 import RegionFilterPills from "../components/RegionFilterPills";
 import type { RegionCodeFilter } from "../types";
 import {
   buildCashEntryReceiptHtml,
   buildCashEntryStubHtml,
+  downloadCashEntryPdf,
   formatReceiptDate,
   printCashDocuments,
   type CashEntryReceiptData,
@@ -481,24 +481,26 @@ export default function EntryHistory() {
   // Reprints use the same shared thermal receipt + stub as a new entry.
   // Entries store no exchange-rate snapshot, so no FC equivalent is printed
   // here (today's rate would misstate a historical entry).
+  const entryReceipt = (entry: Entry): CashEntryReceiptData => ({
+    entryId: entry.entryId,
+    date: formatReceiptDate(entry.createdAt),
+    source: entry.source,
+    category: entry.category,
+    paymentMethod: entry.paymentMethod,
+    description: entry.description,
+    receivedFrom: {
+      name: entry.receivedFrom?.name || "—",
+      phone: entry.receivedFrom?.phone || "",
+      email: entry.receivedFrom?.email || "",
+    },
+    agent: entry.createdBy?.username || "Non spécifié",
+    amount: entry.amount,
+    region: entry.region,
+  });
+
   const printEntryReceipt = (entry: Entry) => {
-    const receipt: CashEntryReceiptData = {
-      entryId: entry.entryId,
-      date: formatReceiptDate(entry.createdAt),
-      source: entry.source,
-      category: entry.category,
-      paymentMethod: entry.paymentMethod,
-      description: entry.description,
-      receivedFrom: {
-        name: entry.receivedFrom?.name || "—",
-        phone: entry.receivedFrom?.phone || "",
-        email: entry.receivedFrom?.email || "",
-      },
-      agent: entry.createdBy?.username || "Non spécifié",
-      amount: entry.amount,
-      region: entry.region,
-    };
-    void printCashDocuments({ date: entry.createdAt, region: entry.region || entry.regionCode }, (branding) => [
+    const receipt = entryReceipt(entry);
+    void printCashDocuments({ region: entry.region || entry.regionCode }, (branding) => [
       buildCashEntryReceiptHtml(receipt, branding),
       buildCashEntryStubHtml(receipt, branding),
     ]).catch((printError: unknown) => {
@@ -507,63 +509,9 @@ export default function EntryHistory() {
   };
 
   const generateEntryPDF = (entry: Entry) => {
-    const doc = new jsPDF();
-
-    // Header
-    doc.setFontSize(20);
-    doc.text("Boutique C'EST DIEU QUI PARTAGE", 105, 10, { align: "center" });
-    doc.setFontSize(10);
-    doc.text("", 105, 15, { align: "center" });
-    doc.setFontSize(12);
-    doc.text("RCCM/KIS : 22-A-267", 105, 20, { align: "center" });
-    doc.text("Tél: +243 839 336 794", 105, 25, { align: "center" });
-    doc.text("Av du 1er Janvier N°13, C. Makiso, Kisangani", 105, 30, { align: "center" });
-
-    doc.setFontSize(16);
-    doc.text("Reçu d'entrée d'argent", 105, 35, { align: "center" });
-
-    // Entry Info
-    doc.setFontSize(10);
-    doc.text(`Date: ${formatDate(entry.createdAt)}`, 20, 45);
-    doc.text(`Reçu #: ${entry.entryId}`, 20, 52);
-    doc.text(`Méthode de paiement: ${entry.paymentMethod.toUpperCase()}`, 20, 59);
-    doc.text(`Statut: ${entry.status.toUpperCase()}`, 20, 66);
-
-    // Created By Info
-    doc.text(`Enregistré par: ${entry.createdBy?.username || "Non spécifié"}`, 20, 73);
-
-    // Received From Info
-    doc.setFontSize(12);
-    doc.text("Information sur l'expéditeur:", 20, 85);
-    doc.setFontSize(10);
-    doc.text(`Nom: ${entry.receivedFrom.name}`, 20, 92);
-    doc.text(`Téléphone: ${entry.receivedFrom.phone}`, 20, 99);
-    if (entry.receivedFrom.email) {
-      doc.text(`Email: ${entry.receivedFrom.email}`, 20, 106);
-    }
-
-    // Entry Details
-    doc.setFontSize(12);
-    doc.text("Détails de l'entrée:", 20, 113);
-    doc.setFontSize(10);
-    
-    let yPos = 120;
-    doc.text(`Source: ${entry.source}`, 20, yPos); yPos += 7;
-    doc.text(`Catégorie: ${entry.category}`, 20, yPos); yPos += 7;
-    doc.text(`Montant: ${formatCurrency(entry.amount)}`, 20, yPos); yPos += 7;
-    
-    if (entry.description) {
-      yPos += 3;
-      doc.text(`Description: ${entry.description}`, 20, yPos); yPos += 10;
-    }
-
-    // Footer
-    doc.setFontSize(10);
-    doc.text("Entrée enregistrée avec succès !", 105, yPos + 20, { align: "center" });
-    doc.text("Conserver ce reçu comme preuve.", 105, yPos + 30, { align: "center" });
-    doc.text("Merci pour votre confiance", 105, yPos + 40, { align: "center" });
-
-    doc.save(`entry-${entry.entryId}.pdf`);
+    void downloadCashEntryPdf(entryReceipt(entry)).catch((pdfError: unknown) => {
+      setError(pdfError instanceof Error ? pdfError.message : "Échec de la création du PDF.");
+    });
   };
 
   const viewEntryDetails = (entry: Entry) => {
