@@ -10,7 +10,6 @@ import { getProductStatus, units, serverUrl, REGIONS, REGION_CODE_MAP, formatPro
 import CategoriesDropdown from "../../components/CategoriesDropdown";
 import { useConnectivity } from "../../context/ConnectivityContext";
 import { EmptyState, LoadingState, PageHeader } from "../../components/ui";
-import { refreshFromServer, subscribeLocal } from "../../services/offlineProductSnapshot";
 import { serverReason } from "../../services/serverReason";
 
 interface User {
@@ -67,11 +66,14 @@ export default function Products() {
   const fetchProducts = async () => {
     try {
       setLoading(true);
-      if (connectivity.status === "online") {
-        await refreshFromServer(localStorage.getItem("token") || "");
-      }
+      const response = await fetch(`${serverUrl}/products?status=active`, {
+        headers: { Authorization: `Bearer ${localStorage.getItem("token") || ""}` }, cache: "no-store",
+      });
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      setProducts(await response.json());
     } catch (error) {
       console.error("Error fetching products:", error);
+      toast.error("Les articles n'ont pas pu être chargés. Réessayez.");
     } finally {
       setLoading(false);
     }
@@ -164,30 +166,7 @@ export default function Products() {
   };
 
   useEffect(() => {
-    const unsubscribe = subscribeLocal((snapshot) => {
-      setProducts(snapshot.products.map((product) => ({
-        _id: product.productId,
-        name: product.name,
-        description: "",
-        price: product.price || 0,
-        category: product.category || "",
-        brand: "",
-        stock: product.stock,
-        minStock: product.minStock,
-        unit: product.unit,
-        weight: 0,
-        unitCost: product.unitCost,
-        status: product.status,
-        region: product.region,
-        regionCode: product.regionCode,
-        createdAt: "",
-        updatedAt: product.serverUpdatedAt || "",
-      })));
-      setLoading(false);
-    }, () => setLoading(false));
-    void fetchProducts();
-    return unsubscribe;
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    if (connectivity.status === "online") void fetchProducts();
   }, [connectivity.status]);
 
   const resetForm = () => {

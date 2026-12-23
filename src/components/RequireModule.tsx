@@ -7,16 +7,12 @@ import { ShieldAlert } from "lucide-react";
 // Backend enforcement (requireModulePermission middleware) is the real
 // security boundary; this only decides what the UI renders/navigates to.
 export const RequireModule: React.FC<React.PropsWithChildren<{ moduleId: string }>> = ({ moduleId, children }) => {
-  const { token, activeUser, offlineSession, isAuthenticated, loading } = useAuth();
+  const { activeUser, isAuthenticated, loading } = useAuth();
   const location = useLocation();
   if (loading) return null;
   if (!isAuthenticated) return <Navigate to="/login" replace state={{ from: location }} />;
 
-  // A device-local PIN session is capped to its own allowlist (spec §16),
-  // never the user's full server-side permission set.
-  const allowed = token
-    ? effectiveModulesForUser(activeUser).includes(moduleId)
-    : offlineSession!.modules.includes(moduleId);
+  const allowed = effectiveModulesForUser(activeUser).includes(moduleId);
   if (!allowed) {
     return (
       <div className="flex min-h-[60vh] items-center justify-center p-4 sm:p-8">

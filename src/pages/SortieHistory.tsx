@@ -97,6 +97,12 @@ interface ExpensesResponse {
   };
 }
 
+interface ExpenseHistoryItem {
+  action: string;
+  formattedDate: string;
+  timestamp: string;
+}
+
 interface UserPermissions {
   isAdmin: boolean;
   canValidate: boolean;
@@ -157,7 +163,7 @@ export default function SortieHistory() {
     updateReason: "",
   });
   const [deleteReason, setDeleteReason] = useState("");
-  const [expenseHistory, setExpenseHistory] = useState<any[]>([]);
+  const [expenseHistory, setExpenseHistory] = useState<ExpenseHistoryItem[]>([]);
   const [historyLoading, setHistoryLoading] = useState(false);
 
   // User state for role checking
@@ -182,8 +188,8 @@ export default function SortieHistory() {
   });
 
   const [initialLoad, setInitialLoad] = useState(true);
-  const [summaryStats, setSummaryStats] = useState<any>(null);
-  const [appliedFilters, setAppliedFilters] = useState<any>(null);
+  const [summaryStats, setSummaryStats] = useState<ExpensesResponse["summary"] | null>(null);
+  const [appliedFilters, setAppliedFilters] = useState<ExpensesResponse["filtersApplied"] | null>(null);
   const [timeframeDescription, setTimeframeDescription] = useState<string>("Today");
   const [showFilters, setShowFilters] = useState(false);
   const [showAdvancedFilters, setShowAdvancedFilters] = useState(false);
@@ -255,7 +261,7 @@ export default function SortieHistory() {
   useEffect(() => {
     if (!initialLoad && timeframeType === "day") {
       const today = getTodayDate();
-      setSelectedDate(today);
+      setQueryParams((previous) => ({ ...previous, date: today }));
     }
   }, [timeframeType, initialLoad]);
 
@@ -469,11 +475,6 @@ export default function SortieHistory() {
     setTimeframeType("today");
     setSearchTerm("");
     setShowAdvancedFilters(false);
-  };
-
-  // Helper function to set selected date (for day view)
-  const setSelectedDate = (date: string) => {
-    handleQueryParamChange("date", date);
   };
 
   const formatDate = (dateString: string) => {

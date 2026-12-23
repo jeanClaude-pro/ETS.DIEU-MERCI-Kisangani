@@ -68,7 +68,7 @@ export const navigationSections: NavigationSection[] = [
     title: "Ventes & rapports",
     items: [
       { id: "sales", label: "Historique des ventes", shortLabel: "Ventes", icon: TrendingUp, path: "/sales", roles: [...historyRoles, shareholder], phonePriority: 3, description: "Retrouver, consulter et réimprimer les ventes" },
-      { id: "sync", label: "Ventes non synchronisées", shortLabel: "À synchroniser", icon: CloudOff, path: "/sync-center", roles: operationalRoles, description: "Suivre les ventes conservées sur cet appareil" },
+      { id: "sync", label: "Ventes à récupérer", shortLabel: "À récupérer", icon: CloudOff, path: "/sync-center", roles: operationalRoles, description: "Envoyer au serveur les ventes restées sur cet appareil" },
       { id: "scanner", label: "Scanner un reçu", shortLabel: "Scanner", icon: ScanLine, path: "/scan", roles: historyRoles, description: "Retrouver un reçu à partir de son numéro" },
       { id: "entryhistory", label: "Historique des entrées", shortLabel: "Entrées", icon: WalletCards, path: "/EntryHistory", roles: [...operationalRoles, shareholder], description: "Consulter les mouvements d’entrée" },
       { id: "sortiehistory", label: "Historique des sorties", shortLabel: "Sorties", icon: WalletCards, path: "/sortiehistory", roles: [...operationalRoles, shareholder], description: "Consulter les dépenses et sorties" },
@@ -114,7 +114,8 @@ export const effectiveModulesForUser = (user?: Pick<User, "role" | "modulePermis
     return chosen.filter((id) => SHAREHOLDER_MODULES.includes(id));
   }
   if (Array.isArray(user.modulePermissions)) {
-    // Sync Center is an operational safety companion to POS. Existing
+    // The recovery screen (sales left by the former offline mode) goes with
+    // POS and only shows while some remain. Existing
     // customized users who already have POS access must not lose access just
     // because their stored array predates the new module id.
     const granted = user.modulePermissions.filter((id) => !ADMIN_ONLY_MODULES.includes(id));

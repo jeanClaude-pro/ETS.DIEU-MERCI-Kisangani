@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { Search } from "lucide-react";
-import { getCachedCategories, refreshCategorySnapshot } from "../services/offlineCategorySnapshot";
+import { serverUrl } from "../utils/constants";
 import type { Category } from "../types";
 
 type Props = {
@@ -30,18 +30,11 @@ const CategoriesDropdown = ({
     let cancelled = false;
 
     const loadCategories = async () => {
-      // Hydrate from the durable local cache first so the filter never goes
-      // blank just because the network call hasn't resolved (or fails) —
-      // mirrors NewSale.tsx's product-snapshot hydration pattern.
-      const cached = await getCachedCategories().catch(() => []);
-      if (!cancelled && cached.length) {
-        setCategories(cached.map((category) => ({ _id: category.id, name: category.name, description: "" })));
-        setLoading(false);
-      }
-
       try {
         const token = localStorage.getItem("authToken") || localStorage.getItem("token") || "";
-        const fresh = await refreshCategorySnapshot(token);
+        const response = await fetch(`${serverUrl}/categories`, { headers: { Authorization: `Bearer ${token}` }, cache: "no-store" });
+        if (!response.ok) throw new Error(`Categories fetch failed (${response.status})`);
+        const fresh = await response.json() as { _id: string; name: string }[];
         if (!cancelled) {
           setCategories([...fresh].map((category) => ({ _id: category._id, name: category.name, description: "" }))
             .sort((left, right) => left.name.localeCompare(right.name, "fr")));
@@ -49,9 +42,7 @@ const CategoriesDropdown = ({
         }
       } catch (error) {
         console.error("Error fetching categories:", error);
-        // A failed refresh must never erase a previously valid local cache —
-        // only surface an error when there is truly nothing to show.
-        if (!cancelled && cached.length === 0) setLoadError(true);
+        if (!cancelled) setLoadError(true);
       } finally {
         if (!cancelled) setLoading(false);
       }

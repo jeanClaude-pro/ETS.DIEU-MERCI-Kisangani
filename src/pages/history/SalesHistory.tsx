@@ -33,14 +33,6 @@ import {
 } from "../../services/printService";
 import { saleCodeMatches } from "../../utils/saleCode";
 import { useConnectivity } from "../../context/ConnectivityContext";
-import {
-  cacheServerSales,
-  getMergedBusinessSales,
-  refreshBusinessSalesSnapshot,
-  subscribeMergedBusinessSales,
-  type BusinessSale,
-} from "../../services/localBusinessReadModel";
-import { localReportRange } from "../../services/localReportService";
 import { csvRow } from "../../utils/csv";
 import { canEditSale } from "../../utils/salePermissions";
 
@@ -103,8 +95,6 @@ interface Sale {
   receiptNumber?: string;
   saleCode?: string;
   barcodeToken?: string;
-  localSyncState?: string;
-  isLocalOnly?: boolean;
   receiptConfig?: { version: number; scope: string };
 }
 
@@ -266,15 +256,6 @@ export default function SalesHistory() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [queryParams, currentPage, searchTerm, showEditedSales, connectivity.status]);
 
-  useEffect(() => {
-    const range = currentLocalRange();
-    const subscription = subscribeMergedBusinessSales((rows) => {
-      if (connectivity.status !== "online") applyLocalSales(rows);
-    }, undefined, range);
-    return () => subscription.unsubscribe();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [connectivity.status, queryParams, currentPage, searchTerm, showEditedSales, timeframeType]);
-
   // Fetch current user from API or localStorage
   const fetchCurrentUser = async () => {
     try {
@@ -358,52 +339,11 @@ export default function SalesHistory() {
     return params.toString();
   };
 
-  const currentLocalRange = () => {
-    switch (timeframeType) {
-      case "custom": return localReportRange({ from: queryParams.from, to: queryParams.to });
-      case "day": return localReportRange({ date: queryParams.date });
-      case "month": return localReportRange({ year: queryParams.year, month: queryParams.month });
-      case "year": return localReportRange({ year: queryParams.year });
-      default: return localReportRange();
-    }
-  };
-
-  const applyLocalSales = (knownSales: BusinessSale[]) => {
-    const range = currentLocalRange();
-    const term = searchTerm.trim().toLocaleLowerCase("fr");
-    let rows = knownSales.filter((sale) => {
-      const time = new Date(sale.createdAt).getTime();
-      if (time < range.start.getTime() || time > range.end.getTime()) return false;
-      if (queryParams.type && sale.type !== queryParams.type) return false;
-      if (queryParams.status && sale.status !== queryParams.status) return false;
-      if (queryParams.customerPhone && sale.customer.phone !== queryParams.customerPhone) return false;
-      if (showEditedSales && !sale.editedBy && !Array.isArray(sale.editHistory)) return false;
-      return !term || saleCodeMatches(sale.saleCode, term) || [sale.saleId, sale.saleCode, sale.receiptNumber, sale.customer.name, sale.customer.phone, sale.salesPerson]
-        .some((value) => String(value || "").toLocaleLowerCase("fr").includes(term));
-    });
-    rows = projectSalesToRegion(rows, queryParams.region as RegionCodeFilter);
-    const totalRecords = rows.length;
-    const revenue = rows.reduce((sum, sale) => sum + Number(sale.total || 0), 0);
-    const pageRows = rows.slice((currentPage - 1) * 50, currentPage * 50) as unknown as Sale[];
-    setSales(filterValidSales(pageRows));
-    setSummaryStats({ totalRecords, revenue, expenses: 0, net: revenue, salesCount: totalRecords, expensesCount: 0 });
-    setPagination({ totalRecords, totalPages: Math.max(1, Math.ceil(totalRecords / 50)), currentPage, limit: 50 });
-    setTimeframeMetadata({ description: range.description, start: range.start.toISOString(), end: range.end.toISOString(), query: { from: queryParams.from || null, to: queryParams.to || null, date: queryParams.date || null, year: queryParams.year || null, month: queryParams.month || null } });
-    updateEditedSales(pageRows);
-  };
-
-  const loadLocalSales = async () => applyLocalSales(await getMergedBusinessSales(currentLocalRange()));
-
   const fetchSales = async () => {
+    if (connectivity.status !== "online") return;
     try {
       setLoading(true);
       setError(null);
-      await loadLocalSales();
-      if (connectivity.status !== "online") return;
-
-      const token = localStorage.getItem("token") || "";
-      await refreshBusinessSalesSnapshot(token).catch(() => undefined);
-      
       const queryString = buildQueryString();
       const url = `${import.meta.env.VITE_API_URL}/sales${queryString ? `?${queryString}` : ''}`;
       
@@ -422,7 +362,6 @@ export default function SalesHistory() {
           
           // Filter out expenses and invalid sales
           const validSales = filterValidSales(fetchedSales);
-          await cacheServerSales(validSales as unknown as BusinessSale[]);
           
           // Update sales state
           setSales(validSales);
@@ -446,8 +385,7 @@ export default function SalesHistory() {
       }
     } catch (error) {
       console.error("Error loading sales:", error);
-      // A valid local read model is an expected offline mode, not an error.
-      await loadLocalSales();
+      setError("Les ventes n'ont pas pu être chargées. Réessayez.");
     } finally {
       setLoading(false);
     }
@@ -908,10 +846,6 @@ export default function SalesHistory() {
   };
 
   const openEditModal = async (sale: Sale) => {
-    if (sale.localSyncState && sale.localSyncState !== "SYNCED") {
-      setError("Connexion requise pour corriger une vente locale non synchronisée.");
-      return;
-    }
     // Regional rows are read-only projections; editing must always load the
     // complete original receipt so hidden items from the other region survive.
     const fullSale = sales.find((candidate) => candidate._id === sale._id) || sale;
@@ -1208,7 +1142,6 @@ export default function SalesHistory() {
     status === "completed" ? "ui-badge-success" : status === "voided" ? "ui-badge-danger" : "ui-badge-warning";
   const paymentLabel: Record<string, string> = { cash: "Cash", card: "Carte", transfer: "Transfert", other: "Autre" };
   const timeframeLabels: Record<typeof timeframeType, string> = { today: "Aujourd'hui", day: "Jour précis", month: "Mois", year: "Année", custom: "Plage de dates" };
-  const syncBlocked = (sale: Sale) => Boolean(sale.localSyncState && sale.localSyncState !== "SYNCED");
 
   return (
     <div className="ui-page ui-page-wide">
@@ -1545,19 +1478,6 @@ export default function SalesHistory() {
                         <span className={`ui-badge ${saleStatusTone(sale.status)}`}>
                           {saleStatusLabel[sale.status] || sale.status}
                         </span>
-                        {sale.localSyncState && (
-                          <span className={`text-[11px] font-semibold ${
-                            sale.localSyncState === "CONFLICT" || sale.localSyncState === "FAILED_PERMANENT"
-                              ? "text-amber-700"
-                              : sale.localSyncState === "SYNCED" ? "text-emerald-700" : "text-blue-700"
-                          }`}>
-                            {sale.localSyncState === "SYNCED"
-                              ? "Synchronisée"
-                              : sale.localSyncState === "CONFLICT" || sale.localSyncState === "FAILED_PERMANENT"
-                                ? "À vérifier"
-                                : "En attente de synchronisation"}
-                          </span>
-                        )}
                       </div>
                     </td>
                     <td className="min-w-[7rem]">
@@ -1611,11 +1531,10 @@ export default function SalesHistory() {
                               onClick={() => openEditModal(sale)}
                               disabled={
                                 sale.status === "voided" ||
-                                sale.status === "corrected" ||
-                                syncBlocked(sale)
+                                sale.status === "corrected"
                               }
                               className="ui-icon-btn ui-icon-btn-warning"
-                              title={syncBlocked(sale) ? "Connexion requise" : "Modifier la vente"}
+                              title="Modifier la vente"
                               aria-label={`Modifier la vente ${sale.saleId}`}
                             >
                               <Edit />
@@ -1633,9 +1552,9 @@ export default function SalesHistory() {
                             <button
                               type="button"
                               onClick={() => handleVoidSale(sale)}
-                              disabled={sale.status === "voided" || syncBlocked(sale)}
+                              disabled={sale.status === "voided"}
                               className="ui-icon-btn ui-icon-btn-danger"
-                              title={syncBlocked(sale) ? "Connexion requise" : "Annuler la vente"}
+                              title="Annuler la vente"
                               aria-label={`Annuler la vente ${sale.saleId}`}
                             >
                               <Trash2 />

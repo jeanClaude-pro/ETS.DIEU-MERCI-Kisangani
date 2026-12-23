@@ -14,7 +14,7 @@ type PageHeaderProps = {
   description?: React.ReactNode;
   /** Buttons rendered on the right on desktop, stacked full-width on phones. */
   actions?: React.ReactNode;
-  /** Status chips shown under the description (offline notice, role scope…). */
+  /** Status chips shown under the description (load problem, role scope…). */
   meta?: React.ReactNode;
   className?: string;
 };

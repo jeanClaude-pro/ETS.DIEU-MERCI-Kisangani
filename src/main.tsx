@@ -7,6 +7,13 @@ import { installSessionKeeper } from './services/session'
 // Renews the 15-minute access token silently while the user is active.
 installSessionKeeper()
 
+// Tills that still run the former offline version: ask for its off switch.
+if ('serviceWorker' in navigator) {
+  void navigator.serviceWorker.getRegistrations()
+    .then((registrations) => registrations.forEach((registration) => { void registration.unregister() }))
+    .catch(() => undefined)
+}
+
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <App />

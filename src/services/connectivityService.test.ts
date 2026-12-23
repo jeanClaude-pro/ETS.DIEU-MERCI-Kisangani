@@ -5,6 +5,7 @@ import {
   OFFLINE_BACKOFF_MS,
   ONLINE_RECHECK_MS,
   beginConnectivityCheck,
+  connectivityAfterRequestFailure,
   probeBackendHealth,
   type StableConnectivity,
 } from "./connectivityService.ts";
@@ -55,6 +56,11 @@ test("health state transitions distinguish ONLINE, DEGRADED, and OFFLINE", async
 test("a responding API with malformed health data is DEGRADED, never falsely ONLINE", async () => {
   const state = await probeBackendHealth("/health", async () => new Response("{}", { status: 200, headers: { "Content-Type": "application/json" } }), 100);
   assert.equal(state, "degraded");
+});
+
+test("a hidden fetch/CORS failure is degraded while the browser is online, not a false Internet outage", () => {
+  assert.equal(connectivityAfterRequestFailure(true), "degraded");
+  assert.equal(connectivityAfterRequestFailure(false), "offline");
 });
 
 test("OFFLINE and DEGRADED enter RECONNECTING while healthy ONLINE remains usable during a background check", () => {

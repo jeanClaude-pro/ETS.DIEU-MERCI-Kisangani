@@ -1,5 +1,5 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
-import React, { useEffect, useMemo, useState, useRef } from "react";
+import React, { useCallback, useEffect, useMemo, useState, useRef } from "react";
 import { useAuth } from "../hooks/useAuth";
 import { ArrowRight, CheckCircle2, Minus, Plus, RefreshCw, Search, ShoppingCart, Trash2, UserRound } from "lucide-react";
 import { Alert, CurrencyToggle, EmptyState, ExchangeRateChip, PageHeader } from "../components/ui";
@@ -8,14 +8,9 @@ import {
   printCommittedSaleAfterDelay,
 } from "../services/printService";
 import { useConnectivity } from "../context/ConnectivityContext";
-import { canSellOffline } from "../services/authorizationService";
 import { generateBarcodeToken, formatReceiptNumber, generateClientSaleId } from "../utils/barcodeId.ts";
-import { saleCodeFor } from "../utils/saleCode.ts";
-import { offlineDb, commitOfflineSale, type OfflineSale } from "../lib/offlineDb";
-import { refreshFromServer, subscribeLocal } from "../services/offlineProductSnapshot";
-import { useOfflineReadiness } from "../hooks/useOfflineReadiness";
-import { cacheServerSales, type BusinessSale } from "../services/localBusinessReadModel";
-import { scopeForItems } from "../services/receiptConfig/model";
+import { fetchPosData } from "../services/posData";
+import { isDefinitiveRefusal, readUnconfirmedSale, storeUnconfirmedSale, type UnconfirmedSale } from "../services/unconfirmedSale";
 import { cacheReceiptConfig, currentReceiptVersion } from "../services/receiptConfig/store";
 
 interface Product {
@@ -78,15 +73,16 @@ export default function NewSale() {
   const [exchangeRate, setExchangeRate] = useState<ExchangeRate | null>(null);
   const [loadingRate, setLoadingRate] = useState(true);
   const [walkInCustomer, setWalkInCustomer] = useState<WalkInCustomer | null>(null);
-  const [lastSnapshotAt, setSnapshotAt] = useState<string | null>(null);
   const [searchTerm, setSearchTerm] = useState("");
   const [showSearchResults, setShowSearchResults] = useState(false);
   const searchRef = useRef<HTMLDivElement>(null);
 
   // Get the current user from your auth context
-  const { activeUser: currentUser, token } = useAuth();
+  const { user: currentUser, token } = useAuth();
   const connectivity = useConnectivity();
-  const offlineReadiness = useOfflineReadiness();
+  // A sale sent without an answer: everything waits until the server says
+  // whether it exists.
+  const [unconfirmed, setUnconfirmed] = useState<UnconfirmedSale | null>(() => readUnconfirmedSale(currentUser?.id));
 
   const [form, setForm] = useState({
     productId: "",
@@ -121,43 +117,22 @@ export default function NewSale() {
     };
   }, []);
 
-  useEffect(() => {
-    let cancelled = false;
-    const unsubscribe = subscribeLocal(
-      (snapshot) => {
-        if (cancelled) return;
-        setProducts(snapshot.products.map((item) => ({ ...item, _id: item.productId })));
-        setExchangeRate(snapshot.exchangeRate);
-        setWalkInCustomer(snapshot.walkInCustomer);
-        setSnapshotAt(snapshot.lastUpdated);
-        setLoadingProducts(false);
-        setLoadingRate(false);
-      },
-      (cause) => {
-        if (cancelled) return;
-        setLoadingProducts(false);
-        setLoadingRate(false);
-        setError(cause instanceof Error ? cause.message : "Impossible de lire les données locales.");
-      },
-    );
-    return () => {
-      cancelled = true;
-      unsubscribe();
-    };
+  const refreshPosData = useCallback(async () => {
+    const data = await fetchPosData(localStorage.getItem("token") || "");
+    setProducts(data.products);
+    setExchangeRate(data.exchangeRate);
+    setWalkInCustomer(data.walkInCustomer);
   }, []);
 
-  // This background refresh never blocks the local first paint. The live
-  // subscription above applies only a fully committed trusted snapshot.
+  // Loaded once connected, and again after a cut: stock may have moved.
   useEffect(() => {
     if (connectivity.status !== "online" || !token) return;
     let cancelled = false;
-    void refreshFromServer(token).catch(async (cause) => {
-      if (!cancelled && await offlineDb.products.count() === 0) {
-        setError(cause instanceof Error ? cause.message : "Aucune donnée produit n'est disponible.");
-      }
-    });
+    refreshPosData()
+      .catch((cause) => { if (!cancelled) setError(cause instanceof Error ? cause.message : "Les articles n'ont pas pu être chargés."); })
+      .finally(() => { if (!cancelled) { setLoadingProducts(false); setLoadingRate(false); } });
     return () => { cancelled = true; };
-  }, [connectivity.status, token]);
+  }, [connectivity.status, token, refreshPosData]);
 
   const product = useMemo(
     () => products.find((p) => p._id === form.productId),
@@ -390,14 +365,6 @@ export default function NewSale() {
       ]);
     }
 
-    // Update local product stock (for display purposes only)
-    // The actual stock validation is done in checkStockAfterAdd
-    setProducts((prevProducts) =>
-      prevProducts.map((p) =>
-        p._id === product._id ? { ...p, stock: p.stock - quantity } : p
-      )
-    );
-
     // Reset form fields
     setForm((f) => ({
       ...f,
@@ -409,19 +376,9 @@ export default function NewSale() {
   }
 
   function removeFromCart(index: number) {
-    const itemToRemove = cart[index];
     const newCart = [...cart];
     newCart.splice(index, 1);
     setCart(newCart);
-
-    // Restore stock when item is removed from cart
-    setProducts((prevProducts) =>
-      prevProducts.map((p) =>
-        p._id === itemToRemove.productId
-          ? { ...p, stock: p.stock + itemToRemove.quantity }
-          : p
-      )
-    );
   }
 
   function authHeader(): Record<string, string> {
@@ -453,292 +410,166 @@ export default function NewSale() {
     setSearchTerm("");
   }
 
-  // Genuinely unavailable — never navigator.onLine alone (Part F). A device
-  // can have Wi-Fi while the API/MongoDB itself is unreachable.
+  function holdUnconfirmed(sale: UnconfirmedSale | null) {
+    setUnconfirmed(sale);
+    if (currentUser) storeUnconfirmedSale(currentUser.id, sale);
+  }
+
+  /** Asks the server whether it holds a sale; null when it doesn't answer. */
+  async function lookUpSale(barcodeToken: string): Promise<{ found: boolean; receiptNumber?: string } | null> {
+    try {
+      const res = await fetch(`${API_BASE}/sales/barcode/${barcodeToken}`, { headers: authHeader(), cache: "no-store" });
+      const data = res.ok ? await res.json() : null;
+      return typeof data?.found === "boolean" ? data : null;
+    } catch { return null; }
+  }
+
   /**
-   * Durable local sale creation (Part F/G). Validates against the cached
-   * product projection, writes sale + stock projection + audit ledger
-   * atomically to IndexedDB, and only then prints. If persistence fails,
-   * nothing is reported as saved and nothing is printed.
+   * Sends one sale and finishes it only from the server's own record.
+   * `uncertain`: an earlier request for this same sale went unanswered.
    */
-  async function submitOffline(options?: {
-    clientSaleId: string;
-    barcodeToken: string;
-    receiptNumber: string;
-    occurredAt: string;
-    syncState: "PENDING" | "PENDING_CONFIRMATION";
-    origin: "offline" | "online";
-  }) {
-    const authorization = canSellOffline();
-    if (!authorization.allowed) {
-      throw new Error(authorization.reason || "Vente hors-ligne non autorisée sur cet appareil.");
-    }
+  async function sendSale(sale: UnconfirmedSale, uncertain = false) {
+    const send = () => fetch(`${API_BASE}/sales`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...authHeader() },
+      body: JSON.stringify(sale.body),
+    });
 
-    // Spec: never silently fall back to 1 USD = 1 FC. If this device has
-    // never cached a trusted exchange rate, offline selling must be blocked
-    // outright rather than recording a sale with no rate snapshot.
-    if (!offlineReadiness.hasExchangeRate) {
-      throw new Error("Aucun taux de change fiable n'est enregistré sur cet appareil. Connectez-vous en ligne au moins une fois avant de vendre hors ligne.");
-    }
-
-    const canonicalItems: Array<{
-      productId: string; name: string; quantity: number; price: number;
-      region: "Butembo" | "China"; regionCode: "Bbbb" | "Cnnn";
-      unit?: string; unitCost?: number;
-    }> = [];
-    for (const item of cart) {
-      const cached = await offlineDb.products.get(item.productId);
-      if (!cached) throw new Error(`Article introuvable dans les données locales : ${item.name}`);
-      if (cached.stock < item.quantity) {
-        throw new Error(`Stock local insuffisant pour ${cached.name}. Disponible : ${cached.stock}`);
-      }
-      canonicalItems.push({
-        productId: cached.productId,
-        name: cached.name,
-        quantity: item.quantity,
-        price: item.unitPrice,
-        region: cached.region,
-        regionCode: cached.regionCode,
-        unit: cached.unit,
-        unitCost: cached.unitCost,
+    let res: Response;
+    try {
+      // Kept before sending: closing the page now can't lose track of it.
+      if (currentUser) storeUnconfirmedSale(currentUser.id, sale);
+      // No answer: ask once more with the same identity. If the first request
+      // did go through, the server returns that same sale.
+      res = await send().catch(async () => {
+        uncertain = true;
+        await new Promise((resolve) => setTimeout(resolve, 1500));
+        return send();
       });
+    } catch {
+      connectivity.reportNetworkFailure();
+      holdUnconfirmed(sale);
+      return;
     }
 
-    const barcodeToken = options?.barcodeToken || generateBarcodeToken();
-    const receiptNumber = options?.receiptNumber || formatReceiptNumber(barcodeToken) || barcodeToken;
-    const clientSaleId = options?.clientSaleId || generateClientSaleId();
-    const occurredAt = options?.occurredAt || new Date().toISOString();
-    const customer = buildSaleCustomer();
-    // A PIN-only offline session has no `currentUser` (no token/user at
-    // all) — attribute the sale to whichever of the two paths actually
-    // authorized it above.
-    const salesPerson = authorization.identity?.username || currentUser?.username || "unknown";
-    const rateSnapshot = exchangeRate
-      ? { rateId: exchangeRate._id, rate: exchangeRate.rate, effectiveFrom: exchangeRate.effectiveFrom }
-      : null;
+    const data = await readJsonSafe(res) as any;
+    if (!res.ok && isDefinitiveRefusal(res.status)) {
+      // "Stock insuffisant" may just mean that the unanswered request took
+      // the stock: only the server's own search settles it.
+      if (uncertain && (await lookUpSale(sale.body.barcodeToken))?.found !== false) {
+        holdUnconfirmed(sale);
+        return;
+      }
+      holdUnconfirmed(null);
+      void refreshPosData().catch(() => undefined);
+      throw new Error(data?.error || data?.message || `Vente refusée par le serveur (${res.status}).`);
+    }
+    if (!res.ok || !data?._id) {
+      holdUnconfirmed(sale);
+      return;
+    }
 
-    const paymentMethod = uiToModelPayment(form.paymentMethod);
-
-    // The published receipt configuration this device holds right now. The
-    // version number is kept with the sale and never changed by the sync.
-    const receiptConfigVersion = await currentReceiptVersion();
-
-    // Built once, up front, and stored verbatim on the record — a later
-    // reprint (from the sync center or a future offline-reprint action)
-    // must reproduce exactly this receipt, never recompute it from mutable
-    // state.
-    const receipt = normalizeSaleReceipt({
-      _id: clientSaleId,
-      // Same short code the server will store when this sale synchronizes.
-      saleCode: saleCodeFor({ type: "sale", occurredAt, barcodeToken }) ?? undefined,
-      receiptNumber,
-      barcodeToken,
-      createdAt: occurredAt,
-      customer,
-      items: canonicalItems.map((item) => ({ name: item.name, unit: item.unit, quantity: item.quantity, price: item.price, regionCode: item.regionCode })),
-      subtotal: cartTotal,
-      total: cartTotal,
-      paymentMethod,
-      salesPerson,
-      status: "completed",
-      type: "sale",
-      exchangeRateSnapshot: rateSnapshot ?? undefined,
-      receiptConfig: { version: receiptConfigVersion, scope: scopeForItems(canonicalItems) },
-    }, { type: "sale", exchangeRate: exchangeRate?.rate });
-
-    const offlineSale: OfflineSale = {
-      clientSaleId,
-      barcodeToken,
-      receiptNumber,
-      occurredAt,
-      payload: {
-        customer,
-        items: canonicalItems,
-        subtotal: cartTotal,
-        total: cartTotal,
-        paymentMethod,
-        salesPerson,
-        exchangeRateSnapshot: rateSnapshot,
-        clientSaleId,
-        barcodeToken,
-        receiptNumber,
-        clientOccurredAt: occurredAt,
-        origin: options?.origin || "offline",
-        receiptConfigVersion,
-      },
-      receiptSnapshot: receipt,
-      syncState: options?.syncState || "PENDING",
-      attempts: 0,
-      lastError: null,
-      lastAttemptAt: null,
-      syncedSaleId: null,
-      syncedAt: null,
-      createdAt: occurredAt,
-    };
-
-    const stockDeltas = canonicalItems.map((item) => ({ productId: item.productId, quantityDelta: -item.quantity }));
-
-    // Atomic: if this throws, no partial sale/stock/ledger write happened,
-    // and nothing below (print, form reset) runs — the sale is never
-    // reported as saved.
-    await commitOfflineSale(offlineSale, stockDeltas);
+    holdUnconfirmed(null);
+    const { receiptConfigUpdate, ...savedSale } = data as Record<string, unknown>;
+    if (receiptConfigUpdate) await cacheReceiptConfig(receiptConfigUpdate, { current: true }).catch(() => undefined);
 
     resetFormAndCart();
-    setMessage(options?.syncState === "PENDING_CONFIRMATION"
-      ? "Vente conservée en sécurité. Confirmation du serveur en attente; elle sera vérifiée automatiquement sans créer de doublon."
-      : "Vente enregistrée hors ligne. Reçu enregistré et ajouté à la file de synchronisation.");
+    setMessage("Vente enregistrée par le serveur. Impression du reçu et de la souche...");
+    // Real stock levels after the sale; printing doesn't wait for them.
+    void refreshPosData().catch(() => undefined);
     try {
-      // Printed from the committed IndexedDB snapshot through the browser.
-      await printCommittedSaleAfterDelay(receipt);
+      // Always printed from the server's record, never from the cart.
+      await printCommittedSaleAfterDelay(normalizeSaleReceipt(savedSale, { type: "sale", exchangeRate: exchangeRate?.rate }));
     } catch (printError: unknown) {
       setError(printError instanceof Error
         ? printError.message
-        : "La vente hors-ligne est enregistrée, mais l'impression a échoué.");
+        : "La vente est enregistrée, mais l'impression a échoué.");
     }
   }
 
   async function handleSale(e: React.FormEvent) {
     e.preventDefault();
-    if (!isFormValid) return;
+    if (!isFormValid || unconfirmed || !currentUser) return;
 
     setSubmitting(true);
     setMessage(null);
     setError(null);
 
     try {
-      const connectivityState = await connectivity.checkNow();
-
-      if (connectivityState !== "online") {
-        await submitOffline();
-        return;
+      if (await connectivity.checkNow() !== "online") {
+        throw new Error("Pas de connexion au serveur : la vente n'a pas été enregistrée. Le panier est conservé, réessayez dès le retour de la connexion.");
       }
+      if (!exchangeRate) throw new Error("Le taux du jour n'est pas chargé. Actualisez la page.");
 
-      // Create one permanent identity before transmission. If the response
-      // is lost, the same identity is persisted and retried idempotently.
+      // One permanent identity per sale, so sending it again never doubles it.
       const barcodeToken = generateBarcodeToken();
-      const receiptNumber = formatReceiptNumber(barcodeToken) || barcodeToken;
-      const clientSaleId = generateClientSaleId();
-      const occurredAt = new Date().toISOString();
-
-      const body = {
-        customer: buildSaleCustomer(),
-        items: cart.map((item) => ({
-          productId: item.productId,
-          name: item.name,
-          quantity: item.quantity,
-          price: item.unitPrice,
-          region: item.region,
-          regionCode: item.regionCode,
-        })),
-        subtotal: cartTotal,
-        total: cartTotal,
-        paymentMethod: uiToModelPayment(form.paymentMethod),
-        salesPerson: currentUser?.username || "unknown",
-        // Lock the rate that was active at the moment of sale
-        exchangeRateSnapshot: exchangeRate
-          ? {
-              rateId: exchangeRate._id,
-              rate: exchangeRate.rate,
-              effectiveFrom: exchangeRate.effectiveFrom,
-            }
-          : null,
-        // Makes a lost response safely retryable (Part V) without risking a
-        // duplicate sale/stock decrement — the server recognizes a repeat.
-        clientSaleId,
-        barcodeToken,
-        receiptNumber,
-        // The server answers with a newer configuration if one was published.
-        receiptConfigVersion: await currentReceiptVersion(),
-      };
-
-      const send = () => fetch(`${API_BASE}/sales`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          ...authHeader(),
-        },
-        body: JSON.stringify(body),
-      });
-
-      let res: Response;
-      try {
-        // No answer: ask once more with the same identity. If the first
-        // request did go through, the server returns that same sale, so the
-        // receipt is printed from its confirmation and nothing is doubled.
-        res = await send().catch(async () => {
-          await new Promise((resolve) => setTimeout(resolve, 1500));
-          return send();
-        });
-      } catch {
-        // The server may have committed before the response disappeared.
-        // Persist this same identity; never manufacture a second sale.
-        connectivity.reportNetworkFailure();
-        await submitOffline({
-          clientSaleId,
+      await sendSale({
+        userId: currentUser.id,
+        sentAt: new Date().toISOString(),
+        body: {
+          customer: buildSaleCustomer(),
+          items: cart.map((item) => ({
+            productId: item.productId,
+            name: item.name,
+            quantity: item.quantity,
+            price: item.unitPrice,
+            region: item.region,
+            regionCode: item.regionCode,
+          })),
+          subtotal: cartTotal,
+          total: cartTotal,
+          paymentMethod: uiToModelPayment(form.paymentMethod),
+          salesPerson: currentUser.username,
+          // Lock the rate that was active at the moment of sale
+          exchangeRateSnapshot: { rateId: exchangeRate._id, rate: exchangeRate.rate, effectiveFrom: exchangeRate.effectiveFrom },
+          clientSaleId: generateClientSaleId(),
           barcodeToken,
-          receiptNumber,
-          occurredAt,
-          syncState: "PENDING_CONFIRMATION",
-          origin: "online",
-        });
-        return;
-      }
-
-      const data = await readJsonSafe(res);
-      if (!res.ok) {
-        const msg =
-          (data as any)?.error ||
-          (data as any)?.text ||
-          `Sale failed (${res.status})`;
-        throw new Error(msg);
-      }
-
-      if (!(data as any)?._id) throw new Error("Le serveur n'a pas confirmé la vente. Vérifiez l'historique avant de recommencer.");
-
-      const { receiptConfigUpdate, ...savedSale } = data as Record<string, unknown>;
-      if (receiptConfigUpdate) await cacheReceiptConfig(receiptConfigUpdate, { current: true }).catch(() => undefined);
-
-      // Keep the durable operational snapshot authoritative after an online
-      // sale, so an immediate later outage cannot expose pre-sale stock.
-      try {
-        const token = localStorage.getItem("token") || "";
-        await refreshFromServer(token);
-      } catch {
-        // The server already committed. Conservatively project the known
-        // quantities locally until the next authenticated refresh succeeds.
-        try {
-          await offlineDb.transaction("rw", offlineDb.products, async () => {
-            for (const item of cart) {
-              const cached = await offlineDb.products.get(item.productId);
-              if (cached) await offlineDb.products.update(item.productId, { stock: Math.max(0, cached.stock - item.quantity) });
-            }
-          });
-        } catch { /* Receipt printing must still proceed for the committed sale. */ }
-      }
-
-      // Always print from the committed server snapshot, never from the mutable cart.
-      const newReceiptData = normalizeSaleReceipt(savedSale, {
-        type: "sale",
-        exchangeRate: exchangeRate?.rate,
+          receiptNumber: formatReceiptNumber(barcodeToken) || barcodeToken,
+          // The server answers with a newer configuration if one was published.
+          receiptConfigVersion: await currentReceiptVersion(),
+        },
       });
-      // A just-committed online transaction is also part of the next offline
-      // read base; do not wait for SalesHistory to be opened before caching it.
-      await cacheServerSales([savedSale as unknown as BusinessSale]).catch(() => undefined);
-
-      resetFormAndCart();
-
-      setMessage(
-        "Vente effectuée avec succès ! Impression du reçu et de la souche..."
-      );
-      try {
-        await printCommittedSaleAfterDelay(newReceiptData);
-      } catch (printError: unknown) {
-        setError(printError instanceof Error
-          ? printError.message
-          : "La vente est enregistrée, mais l'impression a échoué.");
-      }
     } catch (e: any) {
       setError(e?.message || "La vente n'a pas pu être effectuée");
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  // "Terminer la vente": sends the very same sale again. Already recorded,
+  // the server simply returns it; otherwise it is recorded now.
+  async function finishUnconfirmed() {
+    if (!unconfirmed) return;
+    setSubmitting(true);
+    setError(null);
+    try {
+      await sendSale(unconfirmed, true);
+    } catch (e: any) {
+      setError(e?.message || "La vente n'a pas pu être vérifiée.");
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  // "Abandonner": allowed only once the server says it never recorded it.
+  async function abandonUnconfirmed() {
+    if (!unconfirmed) return;
+    setSubmitting(true);
+    setError(null);
+    try {
+      const data = await lookUpSale(unconfirmed.body.barcodeToken);
+      if (!data) {
+        setError("Le serveur ne répond pas encore : impossible de savoir si la vente est enregistrée. Réessayez dans un instant.");
+        return;
+      }
+      holdUnconfirmed(null);
+      if (data.found) {
+        resetFormAndCart();
+        setMessage(`Cette vente était bien enregistrée (reçu ${data.receiptNumber}). Réimprimez-la depuis l'historique des ventes ; un administrateur peut l'annuler.`);
+        void refreshPosData().catch(() => undefined);
+      } else {
+        setMessage("Le serveur n'a pas enregistré cette vente. Vous pouvez reprendre le panier.");
+      }
     } finally {
       setSubmitting(false);
     }
@@ -789,23 +620,22 @@ export default function NewSale() {
         actions={<ExchangeRateChip loading={loadingRate} rate={exchangeRate?.rate} effectiveFrom={exchangeRate?.effectiveFrom} />}
       />
 
-      {connectivity.status !== "online" && (
-        offlineReadiness.ready ? (
-          <Alert tone="info" title="Mode hors ligne prêt">
-            Cette vente sera enregistrée sur cet appareil et synchronisée automatiquement lorsque la connexion sera rétablie.
-            {lastSnapshotAt && <span className="mt-1 block text-xs opacity-80">Données mises à jour à {new Date(lastSnapshotAt).toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" })}</span>}
-          </Alert>
-        ) : (
-          <Alert tone="warning" title="Mode hors ligne non préparé">
-            Reconnectez cet appareil pour télécharger les données nécessaires (produits, taux de change) avant de pouvoir vendre hors ligne.
-          </Alert>
-        )
+      {unconfirmed && (
+        <Alert tone="warning" title="Vente en attente de confirmation du serveur">
+          La réponse du serveur s'est perdue pour la vente de {formatCurrency(unconfirmed.body.total)} ({unconfirmed.body.items.map((item) => `${item.quantity} × ${item.name}`).join(", ")}). Aucun reçu n'a été imprimé. Terminez-la avant d'en commencer une autre : elle ne sera pas enregistrée deux fois.
+          <span className="mt-3 flex flex-wrap gap-2">
+            <button type="button" className="ui-btn ui-btn-primary ui-btn-sm" disabled={submitting} onClick={() => void finishUnconfirmed()}>
+              {submitting ? <RefreshCw className="animate-spin" /> : <CheckCircle2 />} Terminer la vente
+            </button>
+            <button type="button" className="ui-btn ui-btn-secondary ui-btn-sm" disabled={submitting} onClick={() => void abandonUnconfirmed()}>Abandonner</button>
+          </span>
+        </Alert>
       )}
 
       {message && <Alert tone="success">{message}</Alert>}
       {error && <Alert tone="danger">{error}</Alert>}
 
-      <div className="grid min-w-0 gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(20rem,24rem)] lg:items-start xl:grid-cols-[minmax(0,1fr)_26rem]">
+      <fieldset disabled={Boolean(unconfirmed) || submitting} className="grid min-w-0 gap-5 disabled:opacity-60 lg:grid-cols-[minmax(0,1fr)_minmax(20rem,24rem)] lg:items-start xl:grid-cols-[minmax(0,1fr)_26rem]">
         <div className="min-w-0 space-y-5">
           {/* Add items */}
           <section className="ui-card" aria-labelledby="pos-add-title">
@@ -1127,7 +957,7 @@ export default function NewSale() {
             <button
               type="submit"
               onClick={handleSale}
-              disabled={!isFormValid || submitting}
+              disabled={!isFormValid || submitting || connectivity.status !== "online"}
               className="ui-btn ui-btn-success ui-btn-lg ui-btn-block"
             >
               {submitting ? (
@@ -1144,7 +974,7 @@ export default function NewSale() {
             </button>
           </div>
         </aside>
-      </div>
+      </fieldset>
 
       {/* Phone/tablet checkout bar: running total always in reach. */}
       {cart.length > 0 && !checkoutVisible && (

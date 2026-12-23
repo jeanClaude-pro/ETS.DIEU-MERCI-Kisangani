@@ -7,7 +7,7 @@ import { useOfflineQueueCounts } from "../../hooks/useOfflineQueue";
 import { getLastSnapshotAt, offlineDb, type OfflineSale, type SyncState } from "../../lib/offlineDb";
 import { getSyncProgress, runOfflineSyncPass, subscribeSyncProgress } from "../../services/offlineSyncService";
 import { runIntegrityAudit, type IntegrityFinding } from "../../services/offlineIntegrityAudit";
-import { printSaleReceiptAndStub, reconstructOfflineSaleReceipt } from "../../services/printService";
+import { printSaleReceiptAndStub, reconstructLeftoverSaleReceipt } from "../../services/printService";
 import { MetricCard, PageHeader } from "../../components/ui";
 
 const STATE_LABELS: Record<SyncState, string> = {
@@ -79,7 +79,7 @@ export default function SyncCenter() {
   async function reprintLocalSale(sale: OfflineSale) {
     setPrintingSaleId(sale.clientSaleId);
     try {
-      const receipt = reconstructOfflineSaleReceipt(sale);
+      const receipt = reconstructLeftoverSaleReceipt(sale);
       // This row is authoritative before synchronization: reprint it from
       // IndexedDB, never from a MongoDB lookup.
       await printSaleReceiptAndStub(receipt);

@@ -23,16 +23,6 @@ import CashflowOverview from "../../components/analytics/CashflowOverview";
 import { PageHeader } from "../../components/ui";
 import type { RegionCodeFilter } from "../../types";
 import { useConnectivity } from "../../context/ConnectivityContext";
-import { buildLocalAnalytics, isRangeCovered, localReportRange } from "../../services/localReportService";
-import {
-  cacheReport,
-  getCachedReport,
-  getSalesCoverage,
-  getMergedBusinessSales,
-  refreshBusinessSalesSnapshot,
-  subscribeMergedBusinessSales,
-} from "../../services/localBusinessReadModel";
-
 
 interface AnalyticsData {
   totalSales: number;
@@ -193,8 +183,7 @@ type RegionFilter = RegionCodeFilter;
 export default function Analytics() {
   const connectivity = useConnectivity();
   const [analytics, setAnalytics] = useState<AnalyticsData | null>(null);
-  const [usingLocalData, setUsingLocalData] = useState(false);
-  const [localNotice, setLocalNotice] = useState("");
+  const [loadError, setLoadError] = useState(false);
   const [loading, setLoading] = useState(true);
   const [timeframe, setTimeframe] = useState<"day" | "week" | "month" | "year">(
     "day"
@@ -220,16 +209,6 @@ export default function Analytics() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [timeframe, selectedYear, selectedDate, regionFilter, connectivity.status]);
 
-  useEffect(() => {
-    const params = reportParams();
-    const range = localReportRange(Object.fromEntries(params.entries()));
-    const subscription = subscribeMergedBusinessSales(() => {
-      if (connectivity.status !== "online") void loadLocalAnalytics();
-    }, undefined, range);
-    return () => subscription.unsubscribe();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [connectivity.status, timeframe, selectedYear, selectedDate, regionFilter]);
-
   const reportParams = () => {
     const params = new URLSearchParams(getTimeframeParams(
       shouldSeeOnlyTodayData() ? "day" : timeframe,
@@ -240,54 +219,24 @@ export default function Analytics() {
     return params;
   };
 
-  const loadLocalAnalytics = async () => {
-    const params = reportParams();
-    const query = Object.fromEntries(params.entries());
-    const range = localReportRange(query);
-    const [sales, cached, coverage] = await Promise.all([
-      getMergedBusinessSales(range),
-      getCachedReport(`analytics:${params.toString()}`),
-      getSalesCoverage(),
-    ]);
-    const cachedData = cached?.payload?.data as Partial<AnalyticsData> | undefined;
-    const local = buildLocalAnalytics(sales, range, regionFilter, {
-      totalEntries: cachedData?.totalEntries,
-      totalValidatedExpenses: cachedData?.totalValidatedExpenses,
-      totalValidatedExpenseCount: cachedData?.totalValidatedExpenseCount,
-      validatedExpenses: cachedData?.validatedExpenses,
-    });
-    setAnalytics(local.data);
-    setTimeframeData({ description: range.description, start: range.start.toISOString(), end: range.end.toISOString() });
-    setAvailableYears([...new Set(sales.map((sale) => Number(new Date(new Date(sale.createdAt).getTime() + 7_200_000).toISOString().slice(0, 4))))].sort((a, b) => b - a));
-    setUsingLocalData(true);
-    const covered = isRangeCovered(range, coverage);
-    setLocalNotice(covered
-      ? `Rapport local · base serveur mise à jour à ${new Date(coverage.updatedAt || cached?.cachedAt || Date.now()).toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" })}`
-      : "Rapport local · période partiellement mise en cache; toutes les ventes locales connues sont incluses");
-  };
-
   const fetchAnalytics = async () => {
+    if (connectivity.status !== "online") return;
     try {
       setLoading(true);
-      await loadLocalAnalytics();
-      if (connectivity.status !== "online") return;
       const params = reportParams();
-      await refreshBusinessSalesSnapshot(localStorage.getItem("token") || "");
       const response = await fetch(`${serverUrl}/reports/analytics?${params}`, {
         headers: getHeaders(),
       });
       if (!response.ok) throw new Error(`Failed to fetch analytics report: ${response.status}`);
       const payload = await response.json();
-      await cacheReport(`analytics:${params.toString()}`, payload, payload.timeframe?.start || "", payload.timeframe?.end || "");
       setAnalytics(payload.data);
-      setUsingLocalData(false);
-      setLocalNotice("");
+      setLoadError(false);
       setTimeframeData(payload.timeframe || null);
       const years = Array.isArray(payload.availableYears) ? payload.availableYears : [];
       setAvailableYears(years);
     } catch (error) {
       console.error("Error fetching analytics report:", error);
-      await loadLocalAnalytics();
+      setLoadError(true);
     } finally {
       setLoading(false);
     }
@@ -694,14 +643,9 @@ export default function Analytics() {
           eyebrow="Rapports"
           title="Analytiques"
           description="Vue d'ensemble des performances et opérations."
-          meta={(usingLocalData || shouldSeeOnlyTodayData()) ? (
+          meta={(loadError || shouldSeeOnlyTodayData()) ? (
             <>
-              {usingLocalData && (
-                <span className="ui-badge ui-badge-info max-w-full">
-                  <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-blue-500" aria-hidden="true" />
-                  <span className="truncate">{localNotice}</span>
-                </span>
-              )}
+              {loadError && <span className="ui-badge ui-badge-danger">Chargement impossible · chiffres non actualisés</span>}
               {shouldSeeOnlyTodayData() && (
                 <span className="ui-badge ui-badge-neutral">
                   <Shield className="h-3 w-3" aria-hidden="true" /> Vue du jour uniquement

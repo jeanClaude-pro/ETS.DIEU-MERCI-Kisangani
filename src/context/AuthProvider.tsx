@@ -1,36 +1,16 @@
 "use client";
 import * as React from "react";
-import type { AuthState, OfflineSession, User } from "../types/auth";
+import type { AuthState, User } from "../types/auth";
 import { AuthContext } from "./auth-context";
 import { fetchMe, HttpError, NetworkError } from "../services/authService";
-import { isOfflineSessionExpired } from "../services/authorizationService";
-import { authenticationStatus, userFromOfflineSession } from "../services/authStateMachine";
+import { authenticationStatus } from "../services/authStateMachine";
 import { clearSessionTokens, revokeSession, storeSessionTokens } from "../services/session";
 import { LAST_ACTIVITY_STORAGE_KEY } from "../services/idleTimer";
-
-const OFFLINE_SESSION_STORAGE_KEY = "offlineSession";
 
 // A new session starts its inactivity clock now (IdleLogout resumes from
 // this value, so it must never be left over from an earlier session).
 function startActivityClock() {
   try { localStorage.setItem(LAST_ACTIVITY_STORAGE_KEY, String(Date.now())); } catch { /* storage unavailable */ }
-}
-
-function readStoredOfflineSession(): OfflineSession | null {
-  try {
-    const raw = sessionStorage.getItem(OFFLINE_SESSION_STORAGE_KEY);
-    if (!raw) return null;
-    const session = JSON.parse(raw) as OfflineSession;
-    // An expired PIN session is discarded on boot rather than surfaced —
-    // it must be re-established explicitly, never silently extended.
-    if (isOfflineSessionExpired(session)) {
-      sessionStorage.removeItem(OFFLINE_SESSION_STORAGE_KEY);
-      return null;
-    }
-    return session;
-  } catch {
-    return null;
-  }
 }
 
 export const AuthProvider: React.FC<React.PropsWithChildren> = ({
@@ -42,20 +22,15 @@ export const AuthProvider: React.FC<React.PropsWithChildren> = ({
     loading: true,
     authRequired: false,
     verified: false,
-    offlineSession: null,
   });
 
-  // Boot from localStorage (online session) and sessionStorage (offline PIN
-  // session, if this device/user set one up) independently — a rejected
-  // online session must never silently discard a still-valid offline one,
-  // and vice versa.
+  // Boot from the stored session; the server re-checks it just below.
   React.useEffect(() => {
     const token = localStorage.getItem("token");
     const userRaw = localStorage.getItem("user");
-    const offlineSession = readStoredOfflineSession();
 
     if (!token) {
-      setState({ token: null, user: null, loading: false, authRequired: false, verified: false, offlineSession });
+      setState({ token: null, user: null, loading: false, authRequired: false, verified: false });
       return;
     }
 
@@ -63,10 +38,10 @@ export const AuthProvider: React.FC<React.PropsWithChildren> = ({
     try { user = userRaw ? JSON.parse(userRaw) as User : null; } catch { localStorage.removeItem("user"); }
     if (!user) {
       clearSessionTokens();
-      setState({ token: null, user: null, loading: false, authRequired: false, verified: false, offlineSession });
+      setState({ token: null, user: null, loading: false, authRequired: false, verified: false });
       return;
     }
-    setState({ token, user, loading: false, authRequired: false, verified: false, offlineSession });
+    setState({ token, user, loading: false, authRequired: false, verified: false });
 
     // The cached user is only a fast first paint. Refresh role/status/module
     // permissions from the server so a change an admin made elsewhere (or an
@@ -79,17 +54,15 @@ export const AuthProvider: React.FC<React.PropsWithChildren> = ({
       .catch((error) => {
         // A genuine 401/invalid-token response means this session really is
         // no longer valid — clear it, exactly as before. A NetworkError
-        // means the app simply couldn't reach the server right now (e.g.
-        // opened offline); the cached session stays intact so the designated
-        // offline laptop can still authorize sales (Part K) — it just isn't
-        // freshly reverified until connectivity returns.
+        // means the app simply couldn't reach the server right now: the
+        // session is kept and checked again when the connection returns.
         if (error instanceof NetworkError || !(error instanceof HttpError) || ![401, 403].includes(error.status)) {
           setState((s) => ({ ...s, verified: false }));
           return;
         }
         clearSessionTokens();
         localStorage.removeItem("user");
-        setState((s) => ({ token: null, user: null, loading: false, authRequired: true, verified: false, offlineSession: s.offlineSession }));
+        setState({ token: null, user: null, loading: false, authRequired: true, verified: false });
       });
     void revalidate();
     const handleBackendOnline = () => { void revalidate(); };
@@ -109,10 +82,7 @@ export const AuthProvider: React.FC<React.PropsWithChildren> = ({
       if (user) localStorage.setItem("user", JSON.stringify(user));
       else localStorage.removeItem("user");
 
-      // A real online login supersedes any device-local PIN session — never
-      // run both at once, so downstream code has one unambiguous identity.
-      if (token) sessionStorage.removeItem(OFFLINE_SESSION_STORAGE_KEY);
-      setState((s) => ({ ...s, token, user, loading: false, authRequired: false, verified: true, offlineSession: token ? null : s.offlineSession }));
+      setState((s) => ({ ...s, token, user, loading: false, authRequired: false, verified: true }));
     },
     []
   );
@@ -122,29 +92,14 @@ export const AuthProvider: React.FC<React.PropsWithChildren> = ({
     // renewed from a copy, then forgets every local credential.
     revokeSession();
     localStorage.removeItem("user");
-    sessionStorage.removeItem(OFFLINE_SESSION_STORAGE_KEY);
-    setState({ token: null, user: null, loading: false, authRequired: false, verified: false, offlineSession: null });
-  }, []);
-
-  const setOfflineSession = React.useCallback((session: OfflineSession) => {
-    clearSessionTokens();
-    startActivityClock();
-    localStorage.removeItem("user");
-    sessionStorage.setItem(OFFLINE_SESSION_STORAGE_KEY, JSON.stringify(session));
-    setState({ token: null, user: null, loading: false, authRequired: false, verified: false, offlineSession: session });
-  }, []);
-
-  const clearOfflineSession = React.useCallback(() => {
-    sessionStorage.removeItem(OFFLINE_SESSION_STORAGE_KEY);
-    setState((s) => ({ ...s, offlineSession: null }));
+    setState({ token: null, user: null, loading: false, authRequired: false, verified: false });
   }, []);
 
   React.useEffect(() => {
     const requireAuthentication = () => {
       clearSessionTokens();
       localStorage.removeItem("user");
-      sessionStorage.removeItem(OFFLINE_SESSION_STORAGE_KEY);
-      setState({ token: null, user: null, loading: false, authRequired: true, verified: false, offlineSession: null });
+        setState({ token: null, user: null, loading: false, authRequired: true, verified: false });
     };
     // A silent renewal brings the user's current role, status and
     // permissions. The new token itself is NOT pushed into React state:
@@ -164,20 +119,15 @@ export const AuthProvider: React.FC<React.PropsWithChildren> = ({
     };
   }, []);
 
-  const activeOfflineSession = state.offlineSession && !isOfflineSessionExpired(state.offlineSession)
-    ? state.offlineSession
-    : null;
-  const activeUser = state.token && state.user ? state.user : userFromOfflineSession(activeOfflineSession);
-  const status = authenticationStatus(state, activeOfflineSession);
+  const activeUser = state.token ? state.user : null;
+  const status = authenticationStatus(state);
   const value = {
     ...state,
     status,
     activeUser,
-    isAuthenticated: status === "ONLINE_AUTHENTICATED" || status === "OFFLINE_AUTHENTICATED",
+    isAuthenticated: status === "ONLINE_AUTHENTICATED",
     setAuth,
     clearAuth,
-    setOfflineSession,
-    clearOfflineSession,
   };
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

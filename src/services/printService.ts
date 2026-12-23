@@ -1,5 +1,5 @@
 import jsPDF from "jspdf";
-import type { OfflineSale } from "../lib/offlineDb.ts";
+import type { LeftoverSale } from "../lib/localDb.ts";
 import { isValidBarcodeToken } from "../utils/barcodeId.ts";
 import { saleCodeFor } from "../utils/saleCode.ts";
 import {
@@ -229,8 +229,8 @@ export function normalizeSaleReceipt(
   };
 }
 
-/** Rebuilds a printable receipt solely from the durable IndexedDB row. */
-export function reconstructOfflineSaleReceipt(sale: OfflineSale): SaleReceiptData {
+/** The receipt of a sale made with the former offline mode, as issued. */
+export function reconstructLeftoverSaleReceipt(sale: LeftoverSale): SaleReceiptData {
   if (sale.receiptSnapshot && typeof sale.receiptSnapshot === "object") {
     const snapshot = {
       ...(sale.receiptSnapshot as SaleReceiptData),

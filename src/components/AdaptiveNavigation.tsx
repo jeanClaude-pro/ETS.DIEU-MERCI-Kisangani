@@ -11,7 +11,7 @@ import {
   permittedNavigationSections,
   type NavigationItem,
 } from "./navigationConfig";
-import { useOfflineQueueCounts } from "../hooks/useOfflineQueue";
+import { useLeftoverSales, withLeftoverSales } from "../hooks/useLeftoverSales";
 
 const NavLink = ({ item, compact = false, onNavigate }: { item: NavigationItem; compact?: boolean; onNavigate?: () => void }) => {
   const { pathname } = useLocation();
@@ -34,9 +34,9 @@ const NavLink = ({ item, compact = false, onNavigate }: { item: NavigationItem; 
 function MobileNavigation() {
   const { activeUser: user, clearAuth } = useAuth();
   const navigate = useNavigate();
-  const { pending, attention } = useOfflineQueueCounts();
+  const { pending, attention } = useLeftoverSales();
   const [open, setOpen] = useState(false);
-  const items = useMemo(() => permittedNavigationItems(user).map((item) => item.id === "sync" ? { ...item, badge: pending + attention || undefined } : item), [user, pending, attention]);
+  const items = useMemo(() => withLeftoverSales(permittedNavigationItems(user), pending + attention), [user, pending, attention]);
   const primary = useMemo(() => items.filter((item) => item.phonePriority).sort((a, b) => (a.phonePriority || 99) - (b.phonePriority || 99)).slice(0, 4), [items]);
   const secondary = items.filter((item) => !primary.some((primaryItem) => primaryItem.id === item.id));
   useEffect(() => {
@@ -84,12 +84,12 @@ function MobileNavigation() {
 function TabletNavigation() {
   const { activeUser: user, clearAuth } = useAuth();
   const navigate = useNavigate();
-  const { pending, attention } = useOfflineQueueCounts();
+  const { pending, attention } = useLeftoverSales();
   const { tabletOpen, setTabletOpen } = useSidebar();
   const location = useLocation();
   const sections = useMemo(() => permittedNavigationSections(user).map((section) => ({
     ...section,
-    items: section.items.map((item) => item.id === "sync" ? { ...item, badge: pending + attention || undefined } : item),
+    items: withLeftoverSales(section.items, pending + attention),
   })), [user, pending, attention]);
   useEffect(() => setTabletOpen(false), [location.pathname, setTabletOpen]);
   return (

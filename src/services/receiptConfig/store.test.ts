@@ -1,8 +1,7 @@
 import "fake-indexeddb/auto";
 import test, { beforeEach } from "node:test";
 import assert from "node:assert/strict";
-import { offlineDb } from "../../lib/offlineDb.ts";
-import { offlineSaleToBusinessSale } from "../localBusinessReadModel.ts";
+import { localDb } from "../../lib/localDb.ts";
 import { normalizeSaleReceipt } from "../printService.ts";
 import { DEFAULT_RECEIPT_CONTENT, resolveLines, type ReceiptContent } from "./model.ts";
 import { brandingForDate, brandingForSale, cacheReceiptConfig, currentReceiptVersion, refreshReceiptConfig, type ReceiptBranding } from "./store.ts";
@@ -28,10 +27,10 @@ const phoneOf = (branding: ReceiptBranding) => resolveLines(branding.content, br
 beforeEach(async () => {
   requests.length = 0;
   answer = () => null;
-  await Promise.all([offlineDb.receiptConfigs.clear(), offlineDb.receiptLogos.clear(), offlineDb.syncMeta.clear()]);
+  await Promise.all([localDb.receiptConfigs.clear(), localDb.receiptLogos.clear(), localDb.syncMeta.clear()]);
 });
 
-test("a device that never received a configuration prints the original receipt, offline", async () => {
+test("a device that never received a configuration prints the original receipt", async () => {
   assert.equal(await currentReceiptVersion(), 1);
   assert.equal(phoneOf(await brandingForSale({ version: 1, scope: "Bbbb" })), "+243 839 336 794");
   assert.equal(phoneOf(await brandingForSale(undefined)), "+243 839 336 794");
@@ -59,7 +58,7 @@ test("without a connection the last configuration stays available, with its logo
   assert.equal(branding.logos[LOGO.id], LOGO.dataUrl);
 });
 
-test("an offline sale keeps the version it was printed with after a newer one arrives", async () => {
+test("a sale keeps the version it was printed with after a newer one arrives", async () => {
   await cacheReceiptConfig(payload(2, "+243 222 222 222"), { current: true });
   const receipt = normalizeSaleReceipt({
     saleCode: "V-1", items: [{ name: "A", quantity: 1, price: 1, total: 1, regionCode: "Bbbb" }], total: 1,
@@ -71,16 +70,7 @@ test("an offline sale keeps the version it was printed with after a newer one ar
   assert.equal(requests.length, 0);
 });
 
-test("the version travels with an unsynchronized sale into the sales history", () => {
-  const row = {
-    clientSaleId: "c", barcodeToken: "ABCDEFGHJKMN", receiptNumber: "R", occurredAt: "2026-09-20T10:00:00.000Z",
-    payload: { customer: { name: "", phone: "", email: "" }, items: [{ productId: "p", name: "A", quantity: 1, price: 1, region: "China", regionCode: "Cnnn" }], subtotal: 1, total: 1, paymentMethod: "cash", salesPerson: "J", receiptConfigVersion: 4 },
-    syncState: "PENDING", createdAt: "2026-09-20T10:00:00.000Z",
-  } as unknown as Parameters<typeof offlineSaleToBusinessSale>[0];
-  assert.deepEqual(offlineSaleToBusinessSale(row).receiptConfig, { version: 4, scope: "Cnnn" });
-});
-
-test("a version this device lacks is fetched; offline, reprinting stops instead of using another header", async () => {
+test("a version this device lacks is fetched; without a connection, reprinting stops instead of using another header", async () => {
   await assert.rejects(() => brandingForSale({ version: 5, scope: "general" }), /présentation d'origine/);
   answer = () => payload(5, "+243 555 555 555");
   assert.equal(phoneOf(await brandingForSale({ version: 5, scope: "general" })), "+243 555 555 555");
@@ -110,5 +100,5 @@ test("late answers never step back, and malformed ones are refused", async () =>
   assert.equal(await currentReceiptVersion(), 3);
   await assert.rejects(() => cacheReceiptConfig({ version: "4" }, { current: true }), /invalide/);
   await cacheReceiptConfig({ ...payload(4, "+243 444 444 444"), logos: [{ id: "x", dataUrl: "javascript:alert(1)" }] });
-  assert.equal(await offlineDb.receiptLogos.get("x"), undefined);
+  assert.equal(await localDb.receiptLogos.get("x"), undefined);
 });

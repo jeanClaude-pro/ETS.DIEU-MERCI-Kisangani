@@ -1,7 +1,7 @@
 // Receipt configuration: structure, field catalogue, validation, region
 // rules. Pure code. Mirrors server/utils/receiptConfigModel.js, which stays
 // the authority: this copy only gives immediate feedback while typing and
-// lets a device print offline.
+// lets a device print from its own copy.
 
 export type RegionCode = "Bbbb" | "Cnnn";
 export type ReceiptScope = "general" | RegionCode;

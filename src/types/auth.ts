@@ -18,10 +18,19 @@ export interface User {
   updatedAt?: string;
 }
 
-// A device-local authorization granted via offline PIN login (spec §14-17).
-// Deliberately NOT a JWT/server session — it authorizes nothing on the
-// server, and must never be sent to it. `modules` is a capped allowlist
-// decided at PIN-setup time, always a subset of the user's real permissions.
+export interface AuthState {
+  token: string | null;
+  user: User | null;
+  loading: boolean;
+  authRequired: boolean;
+  // True once this session's role/status/permissions have been confirmed
+  // against the server (not just read from localStorage). False while
+  // a stored session the server has not checked yet.
+  verified: boolean;
+}
+
+// Kept for the device-local PIN compatibility path. The current UI is
+// online-first, but existing authorized tills may still hold this shape.
 export interface OfflineSession {
   userId: string;
   username: string;
@@ -31,22 +40,9 @@ export interface OfflineSession {
   expiresAt: string;
 }
 
-export interface AuthState {
-  token: string | null;
-  user: User | null;
-  loading: boolean;
-  authRequired: boolean;
-  // True once this session's role/status/permissions have been confirmed
-  // against the server (not just read from localStorage). False while
-  // running on a cached session because the device is offline (Part K).
-  verified: boolean;
-  offlineSession: OfflineSession | null;
-}
-
 export type AuthenticationStatus =
   | "INITIALIZING"
   | "ONLINE_AUTHENTICATED"
-  | "OFFLINE_AUTHENTICATED"
   | "UNAUTHENTICATED"
   | "AUTH_REQUIRED";
 

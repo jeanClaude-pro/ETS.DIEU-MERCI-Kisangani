@@ -1,0 +1,14 @@
+{
+  "name": "Boutique C'EST DIEU QUI PARTAGE",
+  "short_name": "C'EST DIEU",
+  "description": "Système interne de gestion de boutique, stock et point de vente.",
+  "lang": "fr",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#f8fafc",
+  "theme_color": "#1d4ed8",
+  "categories": ["business", "finance", "productivity"],
+  "icons": [{ "src": "/icons/pwa-icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }]
+}

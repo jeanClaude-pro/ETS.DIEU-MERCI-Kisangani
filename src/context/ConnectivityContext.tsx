@@ -2,8 +2,8 @@
 "use client";
 import * as React from "react";
 import { toast } from "react-toastify";
-import { countOfflineSalesByState } from "../lib/offlineDb";
-import { runOfflineSyncPass } from "../services/offlineSyncService";
+import { getUnsentSales } from "../lib/localDb";
+import { sendLeftoverSales } from "../services/leftoverSales";
 import {
   ConnectivityController,
   type ConnectivityPhase,
@@ -11,19 +11,30 @@ import {
 } from "../services/connectivityService";
 import { serverUrl } from "../utils/constants";
 import { useAuth } from "../hooks/useAuth";
-import { refreshBusinessSalesSnapshot } from "../services/localBusinessReadModel";
 import { refreshReceiptConfig } from "../services/receiptConfig/store";
 
 export type ConnectivityStatus = ConnectivityPhase;
 
-const RECEIPT_CONFIG_REFRESH_MS = 5 * 60 * 1000;
+const BACKGROUND_REFRESH_MS = 5 * 60 * 1000;
 
 interface ConnectivityContextValue extends ConnectivitySnapshot {
   /** Compatibility alias for older consumers. */
   lastCheckedAt: number | null;
   checkNow: () => Promise<ConnectivityStatus>;
   forceCheck: () => Promise<ConnectivityStatus>;
+  /** Immediate check asked for by the person ("Réessayer"). */
+  retry: () => Promise<ConnectivityStatus>;
   reportNetworkFailure: () => void;
+}
+
+/** Sales left by the former offline mode are handed to the server. */
+async function recoverLeftoverSales(): Promise<void> {
+  try {
+    if ((await getUnsentSales()).length === 0) return;
+    const { synced, attention } = await sendLeftoverSales();
+    if (synced > 0) toast.success(`Anciennes ventes récupérées et enregistrées sur le serveur : ${synced}.`);
+    if (attention > 0) toast.warning(`Anciennes ventes à vérifier : ${attention}. Ouvrez « Ventes à récupérer ».`);
+  } catch { /* kept on the device and tried again */ }
 }
 
 const unavailableCheck = async (): Promise<ConnectivityStatus> => "offline";
@@ -35,6 +46,7 @@ const ConnectivityContext = React.createContext<ConnectivityContextValue>({
   consecutiveFailures: 0,
   checkNow: unavailableCheck,
   forceCheck: unavailableCheck,
+  retry: unavailableCheck,
   reportNetworkFailure: () => undefined,
 });
 
@@ -84,33 +96,20 @@ export const ConnectivityProvider: React.FC<React.PropsWithChildren> = ({ childr
     if (snapshot.status !== "online") {
       handledOnlineToken.current = null;
       if (before === "online") {
-        toast.info("Connexion perdue. Le mode hors ligne est actif. Les ventes seront enregistrées sur cet appareil.");
+        toast.error("Connexion perdue. Les enregistrements sont suspendus.");
       }
       return;
     }
 
-    // A fresh online login is a new synchronization opportunity even when
-    // connectivity itself never transitioned.
     if (!token || handledOnlineToken.current === token) return;
     handledOnlineToken.current = token;
     if (before && before !== "online") {
-      toast.info("Connexion rétablie. Synchronisation des ventes en attente...");
+      toast.success("Connexion rétablie.");
     }
     window.dispatchEvent(new CustomEvent("backend-online"));
-    // Keep today's complete transaction base warm even when the cashier does
-    // not explicitly open SalesHistory before the next outage.
-    void refreshBusinessSalesSnapshot(token).catch(() => undefined);
     void refreshReceiptConfig().catch(() => undefined);
 
-    void (async () => {
-      const counts = await countOfflineSalesByState();
-      const pending = counts.PENDING + counts.PENDING_CONFIRMATION + counts.SYNCING + counts.FAILED_RETRYABLE;
-      if (pending === 0) return;
-      const result = await runOfflineSyncPass();
-      if (result.synced > 0 && result.synced === result.processed && !result.paused && result.attention === 0) {
-        toast.success("Toutes les ventes sont synchronisées.");
-      }
-    })();
+    void recoverLeftoverSales();
   }, [snapshot.status, token]);
 
   // Receipts always print from this device's copy of the published
@@ -119,7 +118,8 @@ export const ConnectivityProvider: React.FC<React.PropsWithChildren> = ({ childr
     if (snapshot.status !== "online" || !token) return;
     const timer = window.setInterval(() => {
       if (document.visibilityState === "visible") void refreshReceiptConfig().catch(() => undefined);
-    }, RECEIPT_CONFIG_REFRESH_MS);
+      void recoverLeftoverSales();
+    }, BACKGROUND_REFRESH_MS);
     return () => window.clearInterval(timer);
   }, [snapshot.status, token]);
 
@@ -136,8 +136,9 @@ export const ConnectivityProvider: React.FC<React.PropsWithChildren> = ({ childr
     lastCheckedAt: snapshot.lastAttempt,
     checkNow,
     forceCheck: checkNow,
+    retry: controller.browserOnline,
     reportNetworkFailure,
-  }), [checkNow, reportNetworkFailure, snapshot]);
+  }), [checkNow, controller, reportNetworkFailure, snapshot]);
 
   return <ConnectivityContext.Provider value={value}>{children}</ConnectivityContext.Provider>;
 };

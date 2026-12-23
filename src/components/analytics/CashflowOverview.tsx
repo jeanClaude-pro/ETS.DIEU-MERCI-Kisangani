@@ -48,7 +48,6 @@ import {
   type InsightIcon,
   type SeriesKey,
 } from "../../services/cashflowInsights";
-import { cacheReport, getCachedReport } from "../../services/localBusinessReadModel";
 import { cx } from "../ui";
 
 const serverUrl = import.meta.env.VITE_API_URL;
@@ -87,8 +86,7 @@ const ui = {
     loading: "Chargement du graphique…",
     error: "Impossible de charger le graphique.",
     retry: "Réessayer",
-    offlineCached: (time: string) => `Hors ligne · données du ${time}`,
-    offlineNone: "Le graphique sera disponible dès le retour de la connexion.",
+    noConnection: "Le graphique sera disponible dès le retour de la connexion.",
     empty: "Aucune vente, entrée ou dépense validée sur cette période.",
     partial: "Période en cours : la comparaison porte sur la même durée écoulée.",
     language: "Langue",
@@ -128,8 +126,7 @@ const ui = {
     loading: "Loading chart…",
     error: "The chart could not be loaded.",
     retry: "Retry",
-    offlineCached: (time: string) => `Offline · data from ${time}`,
-    offlineNone: "The chart will be available as soon as you are back online.",
+    noConnection: "The chart will be available as soon as you are back online.",
     empty: "No sales, money entries or validated expenses in this period.",
     partial: "Period in progress: the comparison uses the same elapsed time.",
     language: "Language",
@@ -186,8 +183,8 @@ type Props = {
 
 type LoadState =
   | { status: "loading"; report: CashflowReport | null }
-  | { status: "ready"; report: CashflowReport; cachedAt?: string }
-  | { status: "error"; report: CashflowReport | null; cachedAt?: string };
+  | { status: "ready"; report: CashflowReport }
+  | { status: "error"; report: CashflowReport | null };
 
 export default function CashflowOverview({ params, online, refreshKey }: Props) {
   const [locale, setLocale] = useState<AnalyticsLocale>(readLocale);
@@ -206,18 +203,12 @@ export default function CashflowOverview({ params, online, refreshKey }: Props) 
 
   useEffect(() => {
     let cancelled = false;
-    const cacheKey = `cashflow:${params}`;
+    if (!online) {
+      setState((previous) => (previous.report ? { status: "ready", report: previous.report } : { status: "error", report: null }));
+      return;
+    }
     setState((previous) => ({ status: "loading", report: previous.report }));
     (async () => {
-      const cached = await getCachedReport(cacheKey).catch(() => undefined);
-      const cachedReport = cached?.payload as unknown as CashflowReport | undefined;
-      if (!online) {
-        if (cancelled) return;
-        setState(cachedReport
-          ? { status: "ready", report: cachedReport, cachedAt: cached?.cachedAt }
-          : { status: "error", report: null });
-        return;
-      }
       try {
         const token = localStorage.getItem("token");
         const response = await fetch(`${serverUrl}/reports/cashflow?${params}`, {
@@ -225,12 +216,11 @@ export default function CashflowOverview({ params, online, refreshKey }: Props) 
           cache: "no-store",
         });
         if (!response.ok) throw new Error(`HTTP ${response.status}`);
-        const payload = await response.json() as CashflowReport & { timeframe?: { start?: string; end?: string } };
-        await cacheReport(cacheKey, payload as unknown as Record<string, unknown>, payload.timeframe?.start || "", payload.timeframe?.end || "").catch(() => undefined);
+        const payload = await response.json() as CashflowReport;
         if (!cancelled) setState({ status: "ready", report: payload });
       } catch (error) {
         console.error("Cash-flow chart failed to load", error);
-        if (!cancelled) setState({ status: "error", report: cachedReport ?? null, cachedAt: cached?.cachedAt });
+        if (!cancelled) setState((previous) => ({ status: "error", report: previous.report }));
       }
     })();
     return () => { cancelled = true; };
@@ -273,9 +263,6 @@ export default function CashflowOverview({ params, online, refreshKey }: Props) 
         )}
       </div>
       <div className="flex shrink-0 items-center gap-2">
-        {state.status === "ready" && state.cachedAt && (
-          <span className="ui-badge ui-badge-info">{t.offlineCached(new Date(state.cachedAt).toLocaleString(locale === "fr" ? "fr-FR" : "en-US", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }))}</span>
-        )}
         <div className="ui-segmented" role="group" aria-label={t.language}>
           {(["fr", "en"] as const).map((code) => (
             <button key={code} type="button" className="ui-segment" aria-pressed={locale === code} onClick={() => setLocale(code)}>
@@ -302,7 +289,7 @@ export default function CashflowOverview({ params, online, refreshKey }: Props) 
         ) : (
           <div className="flex flex-col items-center gap-3 px-6 py-12 text-center">
             <span className="grid h-10 w-10 place-items-center rounded-lg bg-slate-100 text-slate-500"><LineChartIcon className="h-5 w-5" /></span>
-            <p className="text-sm font-semibold text-slate-700">{online ? t.error : t.offlineNone}</p>
+            <p className="text-sm font-semibold text-slate-700">{online ? t.error : t.noConnection}</p>
             {online && (
               <button type="button" className="ui-btn ui-btn-secondary ui-btn-sm" onClick={() => setAttempt((value) => value + 1)}>
                 <RefreshCw /> {t.retry}

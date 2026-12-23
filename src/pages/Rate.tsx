@@ -13,7 +13,6 @@ import {
 } from 'lucide-react';
 import { Alert, EmptyState, LoadingState, PageHeader } from '../components/ui';
 import { useConnectivity } from '../context/ConnectivityContext';
-import { offlineDb } from '../lib/offlineDb';
 
 interface TauxChange {
   _id: string;
@@ -66,18 +65,6 @@ export default function TauxChange() {
     try {
       setLoading(true);
       setError(null);
-      const cached = await offlineDb.exchangeRateCache.get("current");
-      if (cached) {
-        setTauxActuel({
-          _id: cached.rateId || "cached",
-          rate: cached.rate,
-          effectiveFrom: cached.effectiveFrom || cached.cachedAt,
-          createdBy: { _id: "", username: "Cache local", email: "" },
-          isActive: true,
-          createdAt: cached.cachedAt,
-          updatedAt: cached.cachedAt,
-        });
-      }
       if (connectivity.status !== "online") return;
 
       // Charger le taux actuel
@@ -125,7 +112,7 @@ export default function TauxChange() {
 
     } catch (error) {
       console.error('Erreur lors du chargement des taux:', error);
-      if (!await offlineDb.exchangeRateCache.get("current")) setError('Échec du chargement des taux de change');
+      setError('Échec du chargement des taux de change');
     } finally {
       setLoading(false);
     }

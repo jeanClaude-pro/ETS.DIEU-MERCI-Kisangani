@@ -6,11 +6,11 @@ const API_BASE =
   (import.meta as any).env?.VITE_API_URL?.replace(/\/$/, "") ||
   `${serverUrl}`; // adjust if needed
 
-// Thrown when the request never reached the server (offline, DNS failure,
+// Thrown when the request never reached the server (no connection, DNS failure,
 // timeout, etc.) — distinct from a real HTTP error response, so callers
 // like AuthProvider can tell "can't verify right now" apart from "the
 // server said no" and avoid logging a cashier out just because the device
-// went offline (Part K).
+// lost its connection.
 export class NetworkError extends Error {}
 export class HttpError extends Error {
   readonly status: number;

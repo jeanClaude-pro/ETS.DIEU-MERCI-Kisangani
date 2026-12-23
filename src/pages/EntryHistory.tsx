@@ -34,9 +34,18 @@ import {
 interface EditHistoryEntry {
   editedBy: string;
   editedAt: string;
-  changes: any;
+  changes: Record<string, { from: unknown; to: unknown }>;
   reason: string;
   _id?: string;
+}
+
+interface EntrySummaryPart { count: number; amount: number }
+interface EntrySummary {
+  totalRecords: number;
+  totalAmount: number;
+  active?: EntrySummaryPart;
+  paymentMethods?: Record<string, EntrySummaryPart>;
+  sources?: Record<string, EntrySummaryPart>;
 }
 
 interface Entry {
@@ -162,7 +171,7 @@ export default function EntryHistory() {
   const [editedEntries, setEditedEntries] = useState<Entry[]>([]);
   const [selectedEditedEntry, setSelectedEditedEntry] = useState<Entry | null>(null);
   const [showEditedDetailsModal, setShowEditedDetailsModal] = useState(false);
-  const [summary, setSummary] = useState<any>(null);
+  const [summary, setSummary] = useState<EntrySummary | null>(null);
   const [regionFilter, setRegionFilter] = useState<RegionCodeFilter>("");
   const [currentPage, setCurrentPage] = useState(1);
   const [pagination, setPagination] = useState({ totalRecords: 0, totalPages: 1, currentPage: 1, limit: 50 });
@@ -210,11 +219,6 @@ export default function EntryHistory() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [timeframe, selectedYear, selectedDate, showEditedEntries, currentUser, regionFilter, currentPage, searchTerm]);
 
-  // Update edited entries when entries change
-  useEffect(() => {
-    updateEditedEntries();
-  }, [entries]);
-
   // Fetch current user from API or localStorage
   const fetchCurrentUser = async () => {
     try {
@@ -247,7 +251,7 @@ export default function EntryHistory() {
     }
   };
 
-  const updateEditedEntries = () => {
+  useEffect(() => {
     // Filter entries that have editHistory or editedBy field
     const edited = entries.filter(entry => 
       (entry.editHistory && entry.editHistory.length > 0) || entry.editedBy
@@ -261,7 +265,7 @@ export default function EntryHistory() {
     });
 
     setEditedEntries(sortedEditedEntries);
-  };
+  }, [entries]);
 
   const fetchEntries = async () => {
     try {
@@ -450,7 +454,7 @@ export default function EntryHistory() {
           {changes && Object.keys(changes).length > 0 && (
             <div className="mt-3 pt-3 border-t border-yellow-200">
               <h5 className="font-medium text-yellow-800 mb-2">Changements:</h5>
-              {Object.entries(changes).map(([field, changeData]: [string, any]) => (
+              {Object.entries(changes).map(([field, changeData]) => (
                 <div key={field} className="mb-2 last:mb-0">
                   <div className="font-medium text-yellow-700 capitalize">
                     {field.replace(/([A-Z])/g, ' $1').toLowerCase()}:
@@ -734,7 +738,7 @@ export default function EntryHistory() {
               <div className="ui-card p-4">
                 <h3 className="ui-kicker mb-3">Par méthode de paiement</h3>
                 <ul className="divide-y divide-slate-100 text-sm">
-                  {Object.entries(summary.paymentMethods).map(([method, data]: [string, any]) => (
+                  {Object.entries(summary.paymentMethods).map(([method, data]) => (
                     <li key={method} className="flex items-center justify-between gap-3 py-2">
                       <span className="text-slate-700">{entryPaymentLabel[method] || method}</span>
                       <span className="text-right tabular-nums">
@@ -753,9 +757,9 @@ export default function EntryHistory() {
                 <h3 className="ui-kicker mb-3">Sources principales</h3>
                 <ul className="divide-y divide-slate-100 text-sm">
                   {Object.entries(summary.sources)
-                    .sort(([, a], [, b]) => (b as any).amount - (a as any).amount)
+                    .sort(([, a], [, b]) => b.amount - a.amount)
                     .slice(0, 3)
-                    .map(([source, data]: [string, any]) => (
+                    .map(([source, data]) => (
                       <li key={source} className="flex items-center justify-between gap-3 py-2">
                         <span className="min-w-0 truncate text-slate-700">{source}</span>
                         <span className="shrink-0 text-right tabular-nums">
@@ -1227,7 +1231,7 @@ export default function EntryHistory() {
                         {edit.changes && Object.keys(edit.changes).length > 0 && (
                           <div className="space-y-3">
                             <h6 className="text-xs font-semibold text-slate-600">Changements détaillés</h6>
-                            {Object.entries(edit.changes).map(([field, changeData]: [string, any]) => (
+                            {Object.entries(edit.changes).map(([field, changeData]) => (
                               <div key={field} className="border-l-2 border-blue-500 pl-3">
                                 <div className="mb-2 text-sm font-medium capitalize text-slate-700">
                                   {field.replace(/([A-Z])/g, ' $1').toLowerCase()}

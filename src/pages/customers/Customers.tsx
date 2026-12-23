@@ -2,7 +2,6 @@
 
 import type React from "react";
 import { useState, useEffect } from "react";
-import { liveQuery } from "dexie";
 import {
   Users,
   Search,
@@ -19,7 +18,6 @@ import {
 } from "lucide-react";
 import { Alert, EmptyState, LoadingState, MetricCard, PageHeader } from "../../components/ui";
 import { useConnectivity } from "../../context/ConnectivityContext";
-import { cacheCustomers, getLocalCustomers } from "../../services/localCustomerReadModel";
 import { serverReason } from "../../services/serverReason";
 
 interface Customer {
@@ -52,7 +50,7 @@ export default function Customers() {
   });
   const [refreshing, setRefreshing] = useState(false);
   const [recalculating, setRecalculating] = useState<string | null>(null);
-  const [usingLocalData, setUsingLocalData] = useState(false);
+  const [loadError, setLoadError] = useState(false);
 
   const [currentPage, setCurrentPage] = useState(1);
   const [pagination, setPagination] = useState({ total: 0, totalPages: 1, currentPage: 1, limit: 50 });
@@ -65,33 +63,10 @@ export default function Customers() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentPage, searchTerm, connectivity.status]);
 
-  useEffect(() => {
-    const subscription = liveQuery(getLocalCustomers).subscribe({
-      next: (rows) => { if (connectivity.status !== "online") applyLocalCustomers(rows); },
-    });
-    return () => subscription.unsubscribe();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [connectivity.status, currentPage, searchTerm]);
-
-  const applyLocalCustomers = (rows: Customer[]) => {
-    const term = searchTerm.trim().toLocaleLowerCase("fr");
-    const filtered = term
-      ? rows.filter((customer) => [customer.name, customer.phone, customer.email].some((value) => value.toLocaleLowerCase("fr").includes(term)))
-      : rows;
-    setCustomers(filtered.slice((currentPage - 1) * 50, currentPage * 50));
-    setPagination({ total: filtered.length, totalPages: Math.max(1, Math.ceil(filtered.length / 50)), currentPage, limit: 50 });
-    setPortfolioTotal(filtered.reduce((sum, customer) => sum + Number(customer.totalSpent || 0), 0));
-    setActiveCustomerCount(filtered.filter((customer) => customer.totalPurchases > 0).length);
-    setUsingLocalData(true);
-  };
-
-  const loadLocalCustomers = async () => applyLocalCustomers(await getLocalCustomers());
-
   const fetchCustomers = async () => {
+    if (connectivity.status !== "online") return;
     try {
       setLoading(true);
-      await loadLocalCustomers();
-      if (connectivity.status !== "online") return;
       const params = new URLSearchParams({ page: String(currentPage), limit: "50" });
       if (searchTerm.trim()) params.set("search", searchTerm.trim());
       const response = await fetch(`${serverUrl}/customers?${params}`, {
@@ -102,7 +77,6 @@ export default function Customers() {
       if (!response.ok) throw new Error(`HTTP error! status: ${response.status}`);
       const data = await response.json();
       const serverCustomers = Array.isArray(data.customers) ? data.customers : [];
-      await cacheCustomers(serverCustomers);
       setCustomers(serverCustomers);
       setPagination({
         total: Number(data.total || 0),
@@ -112,10 +86,10 @@ export default function Customers() {
       });
       setPortfolioTotal(Number(data.summary?.totalSpent || 0));
       setActiveCustomerCount(Number(data.summary?.activeCustomers || 0));
-      setUsingLocalData(false);
+      setLoadError(false);
     } catch (error) {
       console.error("Error fetching customers:", error);
-      await loadLocalCustomers();
+      setLoadError(true);
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -271,7 +245,7 @@ export default function Customers() {
         eyebrow="Relations clients"
         title="Clients"
         description="Consultez le fichier clients, leurs achats et leur historique."
-        meta={usingLocalData ? <span className="ui-badge ui-badge-info">Hors ligne · clients en cache et ventes locales incluses</span> : undefined}
+        meta={loadError ? <span className="ui-badge ui-badge-danger">Chargement impossible · actualisez la page</span> : undefined}
         actions={
           <>
             <button type="button" onClick={refreshCustomers} disabled={refreshing} className="ui-btn ui-btn-secondary">

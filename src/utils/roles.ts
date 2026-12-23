@@ -56,7 +56,7 @@ export const ROLE_PROFILES: RoleProfile[] = [
     label: "Superviseur caisse",
     summary: "Ventes, caisse et suivi des clients.",
     can: [
-      "Vendre et réserver, même hors ligne",
+      "Vendre et réserver",
       "Enregistrer les entrées et sorties de caisse",
       "Consulter les historiques et réimprimer les reçus",
       "Gérer le fichier clients",

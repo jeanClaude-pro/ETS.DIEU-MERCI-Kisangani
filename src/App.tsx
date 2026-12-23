@@ -14,7 +14,7 @@ import "react-toastify/dist/ReactToastify.css";
 import AdaptiveNavigation from "./components/AdaptiveNavigation";
 import AppHeader from "./components/AppHeader";
 import ResponsiveTableEnhancer from "./components/ResponsiveTableEnhancer";
-import PwaUpdatePrompt from "./components/PwaUpdatePrompt";
+import { ConnectionBanner } from "./components/ConnectionStatus";
 import IdleLogout from "./components/IdleLogout";
 import LoginPage from "./pages/login/page";
 import NewSale from "./pages/NewSale";
@@ -28,8 +28,7 @@ import { ConnectivityProvider } from "./context/ConnectivityContext";
 import Landing from "./pages/Landing";
 import { useAuth } from "./hooks/useAuth";
 
-// Back-office screens load on demand (Recharts, jsPDF tables…). They are
-// still precached by the service worker, so they open offline too. The POS,
+// Back-office screens load on demand (Recharts, jsPDF tables…). The sale
 // and login screens stay in the main bundle for instant start.
 const Products = lazy(() => import("./pages/products/products"));
 const SalesHistory = lazy(() => import("./pages/history/SalesHistory"));
@@ -41,9 +40,8 @@ const Rate = lazy(() => import("./pages/Rate"));
 const EntryHistory = lazy(() => import("./pages/EntryHistory"));
 const Management = lazy(() => import("./pages/management/Management"));
 const ScanReceipt = lazy(() => import("./pages/scanner/ScanReceipt"));
-const SyncCenter = lazy(() => import("./pages/sync/SyncCenter"));
+const LeftoverSales = lazy(() => import("./pages/sync/LeftoverSales"));
 const ReceiptSettings = lazy(() => import("./pages/settings/ReceiptSettings"));
-const OfflinePinSetup = lazy(() => import("./pages/security/OfflinePinSetup"));
 
 function AppLayout() {
   const { isAuthenticated, loading } = useAuth();
@@ -69,6 +67,7 @@ function AppLayout() {
       >
         <ResponsiveTableEnhancer />
         {showWorkspaceNavigation && <AppHeader />}
+        {showWorkspaceNavigation && <ConnectionBanner />}
         <Suspense fallback={<div className="app-loading" role="status" aria-live="polite"><span className="app-loading-spinner" />Chargement…</div>}>
         <Routes>
           <Route
@@ -184,17 +183,7 @@ function AppLayout() {
             element={
               <RequireAuth>
                 <RequireModule moduleId="sync">
-                  <SyncCenter />
-                </RequireModule>
-              </RequireAuth>
-            }
-          />
-          <Route
-            path="/offline-pin-setup"
-            element={
-              <RequireAuth>
-                <RequireModule moduleId="pos">
-                  <OfflinePinSetup />
+                  <LeftoverSales />
                 </RequireModule>
               </RequireAuth>
             }
@@ -270,7 +259,6 @@ export default function App() {
         <SidebarProvider>
           <Router>
             <ToastContainer position="top-right" autoClose={3000} newestOnTop closeButton hideProgressBar />
-            <PwaUpdatePrompt />
             <IdleLogout />
             <AppLayout />
           </Router>

@@ -1,5 +1,5 @@
 // Client twin of server/utils/saleCode.js — must produce identical codes so
-// a receipt printed offline matches what the server stores after sync.
+// old receipts always match what the server stores.
 //   V-261020-K7QM3 = Vente · business date · token prefix
 import { isValidBarcodeToken } from "./barcodeId.ts";
 

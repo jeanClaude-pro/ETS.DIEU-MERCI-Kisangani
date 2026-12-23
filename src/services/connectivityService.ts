@@ -18,6 +18,10 @@ export function beginConnectivityCheck(current: ConnectivityPhase): Connectivity
   return current;
 }
 
+export function connectivityAfterRequestFailure(browserOnline: boolean): StableConnectivity {
+  return browserOnline ? "degraded" : "offline";
+}
+
 /** Backend health—not navigator.onLine—is the connectivity authority. */
 export async function probeBackendHealth(
   url: string,
@@ -36,7 +40,9 @@ export async function probeBackendHealth(
     const body = await response.json().catch(() => null);
     return body?.ok === true && body?.database === "ready" ? "online" : "degraded";
   } catch {
-    return "offline";
+    // Fetch hides CORS and many proxy failures behind the same TypeError as
+    // real network loss. Keep backend degradation distinct from device loss.
+    return connectivityAfterRequestFailure(typeof navigator !== "undefined" && navigator.onLine === true);
   } finally {
     globalThis.clearTimeout(timeout);
   }

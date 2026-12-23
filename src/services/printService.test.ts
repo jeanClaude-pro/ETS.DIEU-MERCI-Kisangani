@@ -17,7 +17,7 @@ import {
   paymentLabel,
   printedItemName,
   printSaleReceiptAndStub,
-  reconstructOfflineSaleReceipt,
+  reconstructLeftoverSaleReceipt,
   runPrintSequence,
   statusLabel,
   thermalPageCss,
@@ -272,7 +272,7 @@ test("offline reprint preserves the IndexedDB receipt identity and snapshot", ()
     receiptNumber: "ABCD-EFGH-JKMN",
     barcodeToken: "ABCDEFGHJKMN",
   });
-  const receipt = reconstructOfflineSaleReceipt({
+  const receipt = reconstructLeftoverSaleReceipt({
     clientSaleId: "offline-client-id",
     receiptNumber: "ABCD-EFGH-JKMN",
     barcodeToken: "ABCDEFGHJKMN",
