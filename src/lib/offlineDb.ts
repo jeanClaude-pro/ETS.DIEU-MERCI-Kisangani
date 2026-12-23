@@ -1,4 +1,5 @@
 import Dexie, { type Table } from "dexie";
+import type { ReceiptContent } from "../services/receiptConfig/model.ts";
 
 // Explicit, purpose-built offline stores for the POS's offline-sales scope
 // only (Part D/E) — not a dump of arbitrary application state. Nothing here
@@ -102,6 +103,8 @@ export interface OfflineSalePayload {
   receiptNumber: string;
   clientOccurredAt: string;
   origin: "offline" | "online";
+  /** Published receipt configuration this sale was printed with. */
+  receiptConfigVersion?: number;
 }
 
 export interface OfflineSale {
@@ -132,7 +135,7 @@ export interface StockMovement {
 
 export interface SyncMetaRow {
   key: "deviceId" | "lastSnapshotAt" | "walkInCustomer" | "lastCleanupAt" |
-    "salesCoverageStart" | "salesCoverageEnd" | "salesSnapshotAt";
+    "salesCoverageStart" | "salesCoverageEnd" | "salesSnapshotAt" | "receiptConfigVersion";
   value: string;
 }
 
@@ -164,6 +167,18 @@ export interface CachedCustomer {
   customer: Record<string, unknown>;
 }
 
+/** A published, immutable receipt configuration (never deleted: reprints need it). */
+export interface CachedReceiptConfig {
+  version: number; // PK
+  effectiveFrom: string;
+  /** Region limit of the account it was sent to ("all", "Bbbb", "Cnnn"). */
+  audience: string;
+  content: ReceiptContent;
+  cachedAt: string;
+}
+
+export interface CachedReceiptLogo { id: string; dataUrl: string }
+
 class OfflineDatabase extends Dexie {
   products!: Table<OfflineProduct, string>;
   exchangeRateCache!: Table<OfflineExchangeRate, string>;
@@ -176,6 +191,8 @@ class OfflineDatabase extends Dexie {
   cachedSales!: Table<CachedServerSale, string>;
   cachedReports!: Table<CachedReport, string>;
   cachedCustomers!: Table<CachedCustomer, string>;
+  receiptConfigs!: Table<CachedReceiptConfig, number>;
+  receiptLogos!: Table<CachedReceiptLogo, string>;
 
   constructor() {
     super("cdp-pos-offline");
@@ -198,6 +215,11 @@ class OfflineDatabase extends Dexie {
       cachedSales: "cacheKey, serverId, clientSaleId, createdAt, type, status",
       cachedReports: "key, cachedAt, start, end",
       cachedCustomers: "id, phone, name, cachedAt",
+    });
+    // Published receipt configurations and their logos, for offline printing.
+    this.version(4).stores({
+      receiptConfigs: "version",
+      receiptLogos: "id",
     });
   }
 }

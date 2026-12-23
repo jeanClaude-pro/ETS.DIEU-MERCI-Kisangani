@@ -15,6 +15,8 @@ import { offlineDb, commitOfflineSale, type OfflineSale } from "../lib/offlineDb
 import { refreshFromServer, subscribeLocal } from "../services/offlineProductSnapshot";
 import { useOfflineReadiness } from "../hooks/useOfflineReadiness";
 import { cacheServerSales, type BusinessSale } from "../services/localBusinessReadModel";
+import { scopeForItems } from "../services/receiptConfig/model";
+import { cacheReceiptConfig, currentReceiptVersion } from "../services/receiptConfig/store";
 
 interface Product {
   _id: string;
@@ -517,6 +519,10 @@ export default function NewSale() {
 
     const paymentMethod = uiToModelPayment(form.paymentMethod);
 
+    // The published receipt configuration this device holds right now. The
+    // version number is kept with the sale and never changed by the sync.
+    const receiptConfigVersion = await currentReceiptVersion();
+
     // Built once, up front, and stored verbatim on the record — a later
     // reprint (from the sync center or a future offline-reprint action)
     // must reproduce exactly this receipt, never recompute it from mutable
@@ -537,6 +543,7 @@ export default function NewSale() {
       status: "completed",
       type: "sale",
       exchangeRateSnapshot: rateSnapshot ?? undefined,
+      receiptConfig: { version: receiptConfigVersion, scope: scopeForItems(canonicalItems) },
     }, { type: "sale", exchangeRate: exchangeRate?.rate });
 
     const offlineSale: OfflineSale = {
@@ -557,6 +564,7 @@ export default function NewSale() {
         receiptNumber,
         clientOccurredAt: occurredAt,
         origin: options?.origin || "offline",
+        receiptConfigVersion,
       },
       receiptSnapshot: receipt,
       syncState: options?.syncState || "PENDING",
@@ -639,17 +647,27 @@ export default function NewSale() {
         clientSaleId,
         barcodeToken,
         receiptNumber,
+        // The server answers with a newer configuration if one was published.
+        receiptConfigVersion: await currentReceiptVersion(),
       };
+
+      const send = () => fetch(`${API_BASE}/sales`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          ...authHeader(),
+        },
+        body: JSON.stringify(body),
+      });
 
       let res: Response;
       try {
-        res = await fetch(`${API_BASE}/sales`, {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            ...authHeader(),
-          },
-          body: JSON.stringify(body),
+        // No answer: ask once more with the same identity. If the first
+        // request did go through, the server returns that same sale, so the
+        // receipt is printed from its confirmation and nothing is doubled.
+        res = await send().catch(async () => {
+          await new Promise((resolve) => setTimeout(resolve, 1500));
+          return send();
         });
       } catch {
         // The server may have committed before the response disappeared.
@@ -675,6 +693,11 @@ export default function NewSale() {
         throw new Error(msg);
       }
 
+      if (!(data as any)?._id) throw new Error("Le serveur n'a pas confirmé la vente. Vérifiez l'historique avant de recommencer.");
+
+      const { receiptConfigUpdate, ...savedSale } = data as Record<string, unknown>;
+      if (receiptConfigUpdate) await cacheReceiptConfig(receiptConfigUpdate, { current: true }).catch(() => undefined);
+
       // Keep the durable operational snapshot authoritative after an online
       // sale, so an immediate later outage cannot expose pre-sale stock.
       try {
@@ -694,13 +717,13 @@ export default function NewSale() {
       }
 
       // Always print from the committed server snapshot, never from the mutable cart.
-      const newReceiptData = normalizeSaleReceipt(data, {
+      const newReceiptData = normalizeSaleReceipt(savedSale, {
         type: "sale",
         exchangeRate: exchangeRate?.rate,
       });
       // A just-committed online transaction is also part of the next offline
       // read base; do not wait for SalesHistory to be opened before caching it.
-      await cacheServerSales([data as BusinessSale]).catch(() => undefined);
+      await cacheServerSales([savedSale as unknown as BusinessSale]).catch(() => undefined);
 
       resetFormAndCart();
 

@@ -7,12 +7,13 @@ import { REGION_CODE_MAP } from "../utils/constants";
 import { useConnectivity } from "../context/ConnectivityContext";
 import { REGION_SCOPE_LABELS, useRegionScope } from "../hooks/useRegionScope";
 import {
-  printHtmlDocumentsSequentially,
+  printCashDocuments,
   buildCashEntryReceiptHtml,
   buildCashEntryStubHtml,
   formatReceiptDate,
   type CashEntryReceiptData,
 } from "../services/printService";
+import { refreshReceiptConfig } from "../services/receiptConfig/store";
 
 interface Entry {
   _id: string;
@@ -216,10 +217,11 @@ export default function Entry() {
   // HTML/CSS document.
   useEffect(() => {
     if (!receiptData) return;
-    void printHtmlDocumentsSequentially([
-      buildCashEntryReceiptHtml(receiptData),
-      buildCashEntryStubHtml(receiptData),
-    ]).catch((printError: unknown) => {
+    // Just recorded online: pick up a configuration published moments ago.
+    void refreshReceiptConfig().catch(() => undefined).then(() => printCashDocuments({ region: receiptData.region }, (branding) => [
+      buildCashEntryReceiptHtml(receiptData, branding),
+      buildCashEntryStubHtml(receiptData, branding),
+    ])).catch((printError: unknown) => {
       setError(printError instanceof Error ? printError.message : "Échec de l'impression.");
     });
   }, [receiptData]);
@@ -274,30 +276,33 @@ export default function Entry() {
         throw new Error(msg);
       }
 
-      console.log("Entry created successfully:", data);
+      if (!data?._id) {
+        throw new TypeError("unconfirmed");
+      }
 
       // Get the entry ID from the API response
       const entryId = data.entryId || data._id;
       
       // Receipt data for the shared thermal document builder. Shop identity
-      // fields are sourced from printService's SALE_BUSINESS constant.
+      // comes from the published receipt configuration.
       const newReceiptData: CashEntryReceiptData = {
         entryId,
-        amount: parseFloat(form.amount),
-        source: form.source,
-        category: form.category,
+        // Printed from the record the server confirmed, not from the form.
+        amount: Number(data.amount),
+        source: data.source,
+        category: data.category,
         paymentMethod: form.paymentMethod, // Keep UI payment method for display
-        description: form.description,
+        description: data.description,
         receivedFrom: {
-          name: form.receivedFromName,
-          phone: form.receivedFromPhone,
-          email: form.receivedFromEmail,
+          name: data.receivedFrom?.name || "",
+          phone: data.receivedFrom?.phone || "",
+          email: data.receivedFrom?.email || "",
         },
         agent: currentUser?.username || "Agent",
         // The committed server timestamp, in business time like every receipt.
         date: formatReceiptDate(data.createdAt ?? new Date().toISOString()),
         exchangeRate: exchangeRate?.rate,
-        region: form.region
+        region: data.region
       };
 
       setReceiptData(newReceiptData);
@@ -322,7 +327,10 @@ export default function Entry() {
       );
     } catch (e: any) {
       console.error("Error creating entry:", e);
-      setError(e?.message || "L'entrée d'argent n'a pas pu être enregistrée");
+      // Nothing came back: the server may or may not have recorded it.
+      setError(e instanceof TypeError
+        ? "Le serveur n'a pas confirmé l'enregistrement. Vérifiez l'historique avant de recommencer, pour éviter un doublon."
+        : e?.message || "L'entrée d'argent n'a pas pu être enregistrée");
     } finally {
       setSubmitting(false);
     }

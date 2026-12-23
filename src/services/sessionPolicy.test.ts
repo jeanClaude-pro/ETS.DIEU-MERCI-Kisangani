@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   classifyRefreshResponse,
   isRenewableApiRequest,
+  isServerAnswer,
   mustRenewBeforeSending,
   parseExpiry,
   shouldRenewInBackground,
@@ -45,4 +46,13 @@ test("a failed renewal only signs out when the server says the session is over",
   assert.equal(classifyRefreshResponse(null), "unavailable");
   assert.equal(classifyRefreshResponse(503), "unavailable");
   assert.equal(classifyRefreshResponse(429), "unavailable");
+});
+
+test("only the API's own answers count as a confirmation", () => {
+  assert.ok(isServerAnswer(200, "application/json; charset=utf-8"));
+  assert.ok(isServerAnswer(409, "application/json"));
+  assert.ok(isServerAnswer(204, null));
+  for (const [status, type] of [[200, "text/html"], [200, null], [502, "text/html; charset=utf-8"], [403, "text/plain"]] as const) {
+    assert.equal(isServerAnswer(status, type), false);
+  }
 });

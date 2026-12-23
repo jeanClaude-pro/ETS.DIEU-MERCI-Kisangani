@@ -5,7 +5,10 @@ import { commitOfflineSale, offlineDb, type OfflineSale } from "../lib/offlineDb
 import { cacheServerSales, getMergedBusinessSales, type BusinessSale } from "./localBusinessReadModel.ts";
 import { buildLocalAnalytics, localReportRange } from "./localReportService.ts";
 
-const occurredAt = "2026-09-20T10:00:00.000Z";
+// Ten days ago at 10:00Z: always inside the 90-day local retention, and in
+// the middle of a UTC+2 business day whatever the host timezone.
+const businessDay = new Date(Date.now() - 10 * 86_400_000).toISOString().slice(0, 10);
+const occurredAt = `${businessDay}T10:00:00.000Z`;
 
 function serverSale(id: string, total: number, clientSaleId?: string): BusinessSale {
   return {
@@ -47,21 +50,21 @@ test("snapshot plus local deltas remains $250 throughout partial and complete sy
   await cacheServerSales([serverSale("A", 100), serverSale("B", 50)]);
   await offlineDb.offlineSales.bulkPut([localSale("C", 25), localSale("D", 75)]);
   let merged = await getMergedBusinessSales();
-  let report = buildLocalAnalytics(merged, localReportRange({ date: "2026-09-20" })).data;
+  let report = buildLocalAnalytics(merged, localReportRange({ date: businessDay })).data;
   assert.equal(merged.length, 4);
   assert.equal(report.totalRevenue, 250);
 
   await cacheServerSales([serverSale("server-C", 25, "C")]);
   await offlineDb.offlineSales.update("C", { syncState: "SYNCED", syncedSaleId: "server-C", syncedAt: occurredAt });
   merged = await getMergedBusinessSales();
-  report = buildLocalAnalytics(merged, localReportRange({ date: "2026-09-20" })).data;
+  report = buildLocalAnalytics(merged, localReportRange({ date: businessDay })).data;
   assert.equal(merged.length, 4);
   assert.equal(report.totalRevenue, 250);
 
   await cacheServerSales([serverSale("server-D", 75, "D")]);
   await offlineDb.offlineSales.update("D", { syncState: "SYNCED", syncedSaleId: "server-D", syncedAt: occurredAt });
   merged = await getMergedBusinessSales();
-  report = buildLocalAnalytics(merged, localReportRange({ date: "2026-09-20" })).data;
+  report = buildLocalAnalytics(merged, localReportRange({ date: businessDay })).data;
   assert.equal(merged.length, 4);
   assert.equal(report.totalRevenue, 250);
 });
@@ -73,7 +76,7 @@ test("a full offline day survives database close/reopen and continues from 10 to
   assert.equal((await getMergedBusinessSales()).length, 10);
   await offlineDb.offlineSales.bulkPut(Array.from({ length: 5 }, (_, index) => localSale(`after-${index}`, 2.5)));
   const merged = await getMergedBusinessSales();
-  const report = buildLocalAnalytics(merged, localReportRange({ date: "2026-09-20" })).data;
+  const report = buildLocalAnalytics(merged, localReportRange({ date: businessDay })).data;
   assert.equal(merged.length, 15);
   assert.equal(report.totalRevenue, 25);
   assert.equal((await offlineDb.offlineSales.where("syncState").equals("PENDING").count()), 15);
@@ -92,7 +95,7 @@ test("24-sale full-day simulation keeps history, report, stock and queue consist
     await commitOfflineSale(row, [{ productId: "product-1", quantityDelta: -1 }]);
   }
   const merged = await getMergedBusinessSales();
-  const report = buildLocalAnalytics(merged, localReportRange({ date: "2026-09-20" })).data;
+  const report = buildLocalAnalytics(merged, localReportRange({ date: businessDay })).data;
   assert.equal(merged.length, 24);
   assert.equal(report.totalSales, 24);
   assert.equal(report.totalRevenue, 120);
@@ -102,4 +105,13 @@ test("24-sale full-day simulation keeps history, report, stock and queue consist
   offlineDb.close();
   await offlineDb.open();
   assert.equal((await getMergedBusinessSales()).length, 24);
+});
+
+test("server sales older than 90 days leave the local cache; newer ones stay", async () => {
+  const daysAgo = (days: number) => new Date(Date.now() - days * 86_400_000).toISOString();
+  await cacheServerSales([
+    { ...serverSale("old", 10), createdAt: daysAgo(91) },
+    { ...serverSale("recent", 10), createdAt: daysAgo(89) },
+  ]);
+  assert.deepEqual((await getMergedBusinessSales()).map((sale) => sale._id), ["recent"]);
 });

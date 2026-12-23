@@ -19,6 +19,14 @@ test("explicit POS access also exposes its synchronization safety companion", ()
   assert.deepEqual(effectiveModulesForUser({ role: "staff", modulePermissions: ["pos"] }), ["pos", "sync"]);
 });
 
+test("the receipt configuration belongs to the admin role only, whatever is stored", () => {
+  assert.ok(effectiveModulesForUser({ role: "admin" }).includes("receipt-settings"));
+  for (const role of ["manager", "inventory_manager", "cashier_supervisor", "staff", "shareholder"] as const) {
+    assert.ok(!effectiveModulesForUser({ role }).includes("receipt-settings"), role);
+    assert.ok(!effectiveModulesForUser({ role, modulePermissions: ["sales", "receipt-settings"] }).includes("receipt-settings"), role);
+  }
+});
+
 test("no user returns no modules", () => {
   assert.deepEqual(effectiveModulesForUser(null), []);
   assert.deepEqual(effectiveModulesForUser(undefined), []);

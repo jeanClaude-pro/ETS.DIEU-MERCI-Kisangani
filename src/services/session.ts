@@ -9,15 +9,18 @@
 // installSessionKeeper() patches window.fetch once, at startup, so the
 // ~30 places that call the API directly all benefit without changes:
 //  - a request about to leave with a dying token waits for the renewal;
-//  - a request answered 401 TOKEN_EXPIRED is renewed and retried once.
+//  - a request answered 401 TOKEN_EXPIRED is renewed and retried once;
+//  - an answer that is not from our API never counts as a confirmation.
 import { serverUrl } from "../utils/constants";
 import { LAST_ACTIVITY_STORAGE_KEY, idleTimeoutMs } from "./idleTimer";
 import {
   ACCESS_EXPIRES_STORAGE_KEY,
   REFRESH_TOKEN_STORAGE_KEY,
   TOKEN_STORAGE_KEY,
+  UNCONFIRMED_MESSAGE,
   classifyRefreshResponse,
   isRenewableApiRequest,
+  isServerAnswer,
   mustRenewBeforeSending,
   parseExpiry,
   shouldRenewInBackground,
@@ -163,6 +166,12 @@ async function isExpiredTokenResponse(res: Response): Promise<boolean> {
   }
 }
 
+// Rejects like a lost connection, so every screen treats it as unconfirmed.
+function confirmedByServer(response: Response): Response {
+  if (!isServerAnswer(response.status, response.headers.get("Content-Type"))) throw new TypeError(UNCONFIRMED_MESSAGE);
+  return response;
+}
+
 let installed = false;
 
 export function installSessionKeeper() {
@@ -186,11 +195,11 @@ export function installSessionKeeper() {
     }
 
     const response = await nativeFetch(...(token === sentToken ? [input, init] as const : withBearer(input, init, token)));
-    if (!(await isExpiredTokenResponse(response))) return response;
+    if (!(await isExpiredTokenResponse(response))) return confirmedByServer(response);
 
     const renewed = await refreshAccessToken();
     if (!renewed) return response;
-    return nativeFetch(...withBearer(spare, init, renewed));
+    return confirmedByServer(await nativeFetch(...withBearer(spare, init, renewed)));
   };
 
   // Proactive renewal while the person is active, so most requests never

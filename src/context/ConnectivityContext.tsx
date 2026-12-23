@@ -12,8 +12,11 @@ import {
 import { serverUrl } from "../utils/constants";
 import { useAuth } from "../hooks/useAuth";
 import { refreshBusinessSalesSnapshot } from "../services/localBusinessReadModel";
+import { refreshReceiptConfig } from "../services/receiptConfig/store";
 
 export type ConnectivityStatus = ConnectivityPhase;
+
+const RECEIPT_CONFIG_REFRESH_MS = 5 * 60 * 1000;
 
 interface ConnectivityContextValue extends ConnectivitySnapshot {
   /** Compatibility alias for older consumers. */
@@ -97,6 +100,7 @@ export const ConnectivityProvider: React.FC<React.PropsWithChildren> = ({ childr
     // Keep today's complete transaction base warm even when the cashier does
     // not explicitly open SalesHistory before the next outage.
     void refreshBusinessSalesSnapshot(token).catch(() => undefined);
+    void refreshReceiptConfig().catch(() => undefined);
 
     void (async () => {
       const counts = await countOfflineSalesByState();
@@ -107,6 +111,16 @@ export const ConnectivityProvider: React.FC<React.PropsWithChildren> = ({ childr
         toast.success("Toutes les ventes sont synchronisées.");
       }
     })();
+  }, [snapshot.status, token]);
+
+  // Receipts always print from this device's copy of the published
+  // configuration; a tiny check keeps it recent while the app stays open.
+  React.useEffect(() => {
+    if (snapshot.status !== "online" || !token) return;
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === "visible") void refreshReceiptConfig().catch(() => undefined);
+    }, RECEIPT_CONFIG_REFRESH_MS);
+    return () => window.clearInterval(timer);
   }, [snapshot.status, token]);
 
   const checkNow = React.useCallback(

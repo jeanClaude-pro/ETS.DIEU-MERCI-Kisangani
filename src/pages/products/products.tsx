@@ -11,6 +11,7 @@ import CategoriesDropdown from "../../components/CategoriesDropdown";
 import { useConnectivity } from "../../context/ConnectivityContext";
 import { EmptyState, LoadingState, PageHeader } from "../../components/ui";
 import { refreshFromServer, subscribeLocal } from "../../services/offlineProductSnapshot";
+import { serverReason } from "../../services/serverReason";
 
 interface User {
   _id: string;
@@ -97,7 +98,7 @@ export default function Products() {
         resetForm();
         toast.success("Article ajouté avec succès");
       } else {
-        toast.error("Échec de l'ajout de l'article");
+        toast.error(await serverReason(response, "Échec de l'ajout de l'article"));
       }
     } catch (error) {
       console.error("erreur d'ajout de l'Article:", error);
@@ -128,7 +129,7 @@ export default function Products() {
         resetForm();
         toast.success("Article mis à jour avec succès");
       } else {
-        toast.error("Échec de la mise à jour de l'article");
+        toast.error(await serverReason(response, "Échec de la mise à jour de l'article"));
       }
     } catch (error) {
       console.error("Error updating product:", error);
@@ -154,7 +155,7 @@ export default function Products() {
         setProducts((prev) => prev.filter((p) => p._id !== id));
         toast.success("Article supprimé");
       } else {
-        toast.error("Échec de la suppression de l'article");
+        toast.error(await serverReason(response, "Échec de la suppression de l'article"));
       }
     } catch (error) {
       console.error("Error deleting product:", error);

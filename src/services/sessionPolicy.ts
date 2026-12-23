@@ -20,6 +20,17 @@ export function isRenewableApiRequest(url: string, apiBase: string): boolean {
   return url.startsWith("/api/");
 }
 
+export const UNCONFIRMED_MESSAGE = "Le serveur n'a pas confirmé l'opération. Vérifiez l'historique avant de recommencer.";
+
+/**
+ * Every answer of our API is JSON. Anything else (a Wi-Fi login page, a
+ * proxy or hosting error page, the app's own index.html) did not come from
+ * it, even with a "200 OK": it must never count as a confirmation.
+ */
+export function isServerAnswer(status: number, contentType: string | null): boolean {
+  return status === 204 || /\bjson\b/i.test(contentType ?? "");
+}
+
 export function parseExpiry(raw: string | null | undefined): number | null {
   if (!raw) return null;
   const ms = Date.parse(raw);

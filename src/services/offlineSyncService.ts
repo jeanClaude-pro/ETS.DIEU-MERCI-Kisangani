@@ -99,8 +99,15 @@ export async function syncOfflineSale(sale: OfflineSale): Promise<SyncOutcome> {
 
   if (response.ok) {
     const savedSale = await response.json().catch(() => null);
+    // Without the server's own record the sale stays queued: marking it
+    // synchronized here could lose it for good.
+    if (!savedSale?._id) {
+      await incrementAttempts(sale.clientSaleId);
+      await markSyncState(sale.clientSaleId, "FAILED_RETRYABLE", { lastError: "Réponse non confirmée par le serveur" });
+      return "retry-later";
+    }
     await markSyncState(sale.clientSaleId, "SYNCED", {
-      syncedSaleId: savedSale?._id || null,
+      syncedSaleId: savedSale._id,
       syncedAt: new Date().toISOString(),
       lastError: null,
     });

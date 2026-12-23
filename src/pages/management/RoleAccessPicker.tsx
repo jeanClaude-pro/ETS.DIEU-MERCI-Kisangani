@@ -5,10 +5,10 @@ import { navigationSections, defaultModulesForRole, SHAREHOLDER_MODULES } from "
 import { cx } from "../../components/ui";
 import { REGION_SCOPE_OPTIONS, ROLE_PROFILE, ROLE_PROFILES, regionScopeProblem, scopeForRole, type RoleAccess } from "../../utils/roles";
 
-// Everything except "management": only admins have it, and admins bypass
+// Everything except the admin-only modules: only admins have them, and admins bypass
 // the module checklist entirely.
 const ASSIGNABLE_SECTIONS = navigationSections
-  .map((section) => ({ ...section, items: section.items.filter((item) => item.id !== "management") }))
+  .map((section) => ({ ...section, items: section.items.filter((item) => !["management", "receipt-settings"].includes(item.id)) }))
   .filter((section) => section.items.length > 0);
 const MODULE_LABELS = Object.fromEntries(ASSIGNABLE_SECTIONS.flatMap((section) => section.items).map((item) => [item.id, item.label]));
 

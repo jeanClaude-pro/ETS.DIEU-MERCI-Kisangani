@@ -7,6 +7,7 @@ import {
   type SyncState,
 } from "../lib/offlineDb.ts";
 import { serverUrl } from "../utils/constants/index.ts";
+import { scopeForItems, type ReceiptConfigRef } from "./receiptConfig/model.ts";
 
 export interface BusinessSaleItem {
   _id?: string;
@@ -55,6 +56,7 @@ export interface BusinessSale {
   exchangeRateSnapshot?: { rateId?: string | null; rate?: number; effectiveFrom?: string | null } | null;
   localSyncState?: SyncState;
   isLocalOnly?: boolean;
+  receiptConfig?: ReceiptConfigRef;
   [key: string]: unknown;
 }
 
@@ -186,6 +188,9 @@ export function offlineSaleToBusinessSale(row: OfflineSale): BusinessSale {
     exchangeRateSnapshot: row.payload.exchangeRateSnapshot,
     localSyncState: row.syncState,
     isLocalOnly: row.syncState !== "SYNCED",
+    ...(row.payload.receiptConfigVersion && {
+      receiptConfig: { version: row.payload.receiptConfigVersion, scope: scopeForItems(row.payload.items) },
+    }),
   };
 }
 

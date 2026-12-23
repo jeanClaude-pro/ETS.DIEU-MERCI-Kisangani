@@ -42,6 +42,7 @@ const EntryHistory = lazy(() => import("./pages/EntryHistory"));
 const Management = lazy(() => import("./pages/management/Management"));
 const ScanReceipt = lazy(() => import("./pages/scanner/ScanReceipt"));
 const SyncCenter = lazy(() => import("./pages/sync/SyncCenter"));
+const ReceiptSettings = lazy(() => import("./pages/settings/ReceiptSettings"));
 const OfflinePinSetup = lazy(() => import("./pages/security/OfflinePinSetup"));
 
 function AppLayout() {
@@ -234,6 +235,16 @@ function AppLayout() {
               <RequireAuth>
                 <RequireModule moduleId="management">
                   <Management />
+                </RequireModule>
+              </RequireAuth>
+            }
+          />
+          <Route
+            path="/settings/receipts"
+            element={
+              <RequireAuth>
+                <RequireModule moduleId="receipt-settings">
+                  <ReceiptSettings />
                 </RequireModule>
               </RequireAuth>
             }

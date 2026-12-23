@@ -5,6 +5,7 @@ import {
   Gauge,
   Home,
   Package,
+  ReceiptText,
   ScanLine,
   ShieldCheck,
   ShoppingCart,
@@ -84,9 +85,14 @@ export const navigationSections: NavigationSection[] = [
     title: "Administration",
     items: [
       { id: "management", label: "Gestion des utilisateurs", shortLabel: "Gestion", icon: ShieldCheck, path: "/management", roles: ["admin"], description: "Administrer les comptes et les accès" },
+      { id: "receipt-settings", label: "Configuration des reçus", shortLabel: "Reçus", icon: ReceiptText, path: "/settings/receipts", roles: ["admin"], description: "Modifier l’en-tête, le pied de page et le logo des reçus" },
     ],
   },
 ];
+
+// Reserved to the role "admin" itself: ignored if it ever appears in another
+// account's stored module list (the server refuses it as well).
+const ADMIN_ONLY_MODULES = ["receipt-settings"];
 
 export const ALL_MODULE_IDS: string[] = navigationSections.flatMap((section) => section.items.map((item) => item.id));
 
@@ -111,9 +117,8 @@ export const effectiveModulesForUser = (user?: Pick<User, "role" | "modulePermis
     // Sync Center is an operational safety companion to POS. Existing
     // customized users who already have POS access must not lose access just
     // because their stored array predates the new module id.
-    return user.modulePermissions.includes("pos") && !user.modulePermissions.includes("sync")
-      ? [...user.modulePermissions, "sync"]
-      : user.modulePermissions;
+    const granted = user.modulePermissions.filter((id) => !ADMIN_ONLY_MODULES.includes(id));
+    return granted.includes("pos") && !granted.includes("sync") ? [...granted, "sync"] : granted;
   }
   return defaultModulesForRole(user.role);
 };

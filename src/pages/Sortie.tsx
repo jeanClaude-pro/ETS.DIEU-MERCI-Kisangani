@@ -199,6 +199,8 @@ export default function Sortie() {
         throw new Error(msg);
       }
 
+      if (!(data as any)?._id) throw new TypeError("unconfirmed");
+
       // Reset form on success
       setForm({
         reason: "",
@@ -214,7 +216,10 @@ export default function Sortie() {
 
       setMessage("Dépense enregistrée avec succès !");
     } catch (e: any) {
-      setError(e?.message || "La dépense n'a pas pu être enregistrée");
+      // Nothing came back: the server may or may not have recorded it.
+      setError(e instanceof TypeError
+        ? "Le serveur n'a pas confirmé l'enregistrement. Vérifiez l'historique avant de recommencer, pour éviter un doublon."
+        : e?.message || "La dépense n'a pas pu être enregistrée");
     } finally {
       setSubmitting(false);
     }

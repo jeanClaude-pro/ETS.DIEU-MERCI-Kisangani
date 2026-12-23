@@ -26,9 +26,10 @@ import { Alert, EmptyState, LoadingState, MetricCard, PageHeader } from "../comp
 import RegionFilterPills from "../components/RegionFilterPills";
 import type { RegionCodeFilter } from "../types";
 import {
-  printHtmlDocumentsSequentially,
+  printCashDocuments,
   buildCashExpenseReceiptHtml,
   formatReceiptDate,
+  type CashExpenseReceiptData,
 } from "../services/printService";
 
 interface ExpenseItem {
@@ -781,7 +782,7 @@ export default function SortieHistory() {
   // document builder (same architecture as sale receipts)
   // instead of a duplicated inline HTML/CSS document.
   const printExpenseReceipt = (expense: ExpenseItem) => {
-      const html = buildCashExpenseReceiptHtml({
+      const voucher: CashExpenseReceiptData = {
         expenseId: expense.expenseId,
         date: formatReceiptDate(expense.createdAt),
         validatedDate: formatReceiptDate(expense.validatedAt || expense.createdAt),
@@ -794,8 +795,11 @@ export default function SortieHistory() {
         recordedBy: expense.recordedBy,
         notes: expense.notes,
         region: expense.region,
-      });
-      void printHtmlDocumentsSequentially([html]).catch((printError: unknown) => {
+      };
+      // Dated by its validation: that is when the voucher is issued.
+      void printCashDocuments({ date: expense.validatedAt || expense.createdAt, region: expense.region }, (branding) => [
+        buildCashExpenseReceiptHtml(voucher, branding),
+      ]).catch((printError: unknown) => {
         setError(printError instanceof Error ? printError.message : "Échec de l'impression.");
       });
   };

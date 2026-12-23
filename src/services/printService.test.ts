@@ -15,6 +15,7 @@ import {
   calculateThermalPageHeightMm,
   normalizeSaleReceipt,
   paymentLabel,
+  printedItemName,
   printSaleReceiptAndStub,
   reconstructOfflineSaleReceipt,
   runPrintSequence,
@@ -134,7 +135,22 @@ test("receipts no longer print a barcode", () => {
   for (const html of [buildSaleReceiptHtml(receipt), buildSaleStubHtml(receipt)]) {
     assert.doesNotMatch(html, /<img|barcode|data:image/i);
   }
-  assert.doesNotMatch(buildSaleReceiptHtml(receipt), /Bbbb|Cnnn/);
+});
+
+test("every product is followed by its code of origin on the receipt and the stub", () => {
+  const plain = (html: string) => html.slice(html.indexOf("<main")).replace(/<span class="origin">|<\/span>/g, "");
+  const receipt = normalizeSaleReceipt({ ...savedSale, items: [
+    { name: "Sac cuir", quantity: 1, price: 30, total: 30, regionCode: "Cnnn" },
+    { name: "Chemise", quantity: 2, price: 10, total: 20, regionCode: "Bbbb" },
+    { name: "Montre", quantity: 1, price: 5, total: 5, region: "China" },
+    { name: "Ceinture (Cnnn)", quantity: 1, price: 5, total: 5, regionCode: "Cnnn" },
+    { name: "Ancien article", quantity: 1, price: 5, total: 5 },
+  ] });
+  for (const html of [buildSaleReceiptHtml(receipt), buildSaleStubHtml(receipt)].map(plain)) {
+    for (const name of ["Sac cuir (Cnnn)", "Chemise (Bbbb)", "Montre (Cnnn)", "Ceinture (Cnnn)<", "Ancien article<"]) assert.ok(html.includes(name), name);
+    assert.doesNotMatch(html, /\(Cnnn\) \(Cnnn\)|Ancien article \(/);
+  }
+  assert.equal(printedItemName(receipt.items[0]), "Sac cuir (Cnnn)");
 });
 
 test("thermal page measurement rejects invalid values and clamps extreme lengths", () => {
@@ -312,7 +328,7 @@ test("the receipt carries every required detail in a logical order", () => {
     "2 articles", "3 unités",
     "Sous-total", "Remise", "Transport", "Taxes", "Autres frais",
     "NET À PAYER", "142 800 FC", "Équivalent en $", "51,00 USD", "Taux appliqué : 1 USD = 2 800 FC",
-    SALE_BUSINESS.thankYou, "Conservez ce reçu comme preuve d'achat", SALE_BUSINESS.salesNotice,
+    SALE_BUSINESS.thankYou, "Conservez ce reçu comme preuve d&#039;achat", SALE_BUSINESS.salesNotice,
     "Avez-vous besoin d&#039;un système de gestion ?", "Contactez-moi par WhatsApp au +243 844 311 550", 'class="cut-line"',
   ];
   let position = -1;

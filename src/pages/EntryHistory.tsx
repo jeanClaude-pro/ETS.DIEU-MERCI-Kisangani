@@ -27,7 +27,7 @@ import {
   buildCashEntryReceiptHtml,
   buildCashEntryStubHtml,
   formatReceiptDate,
-  printHtmlDocumentsSequentially,
+  printCashDocuments,
   type CashEntryReceiptData,
 } from "../services/printService";
 
@@ -494,9 +494,9 @@ export default function EntryHistory() {
       amount: entry.amount,
       region: entry.region,
     };
-    void printHtmlDocumentsSequentially([
-      buildCashEntryReceiptHtml(receipt),
-      buildCashEntryStubHtml(receipt),
+    void printCashDocuments({ date: entry.createdAt, region: entry.region || entry.regionCode }, (branding) => [
+      buildCashEntryReceiptHtml(receipt, branding),
+      buildCashEntryStubHtml(receipt, branding),
     ]).catch((printError: unknown) => {
       setError(printError instanceof Error ? printError.message : "Échec de l'impression.");
     });

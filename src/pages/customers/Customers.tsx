@@ -19,7 +19,8 @@ import {
 } from "lucide-react";
 import { Alert, EmptyState, LoadingState, MetricCard, PageHeader } from "../../components/ui";
 import { useConnectivity } from "../../context/ConnectivityContext";
-import { cacheCustomers, getLocalCustomers } from "../../services/localCustomerReadModel";
+import { cacheCustomers, getLocalCustomers } from "../../services/localCustomerReadModel";
+import { serverReason } from "../../services/serverReason";
 
 interface Customer {
   _id: string;
@@ -184,10 +185,11 @@ export default function Customers() {
         setFormData({ name: "", phone: "", email: "" });
         await fetchCustomers();
       } else {
-        console.error("Failed to add customer:", response.status);
+        alert(await serverReason(response, "Le client n'a pas été ajouté."));
       }
     } catch (error) {
       console.error("Error adding customer:", error);
+      alert("Le serveur n'a pas confirmé l'ajout du client. Vérifiez la liste avant de recommencer.");
     }
   };
 
@@ -209,10 +211,11 @@ export default function Customers() {
         if (response.ok) {
           await fetchCustomers();
         } else {
-          console.error("Failed to delete customer:", response.status);
+          alert(await serverReason(response, "Le client n'a pas été supprimé."));
         }
       } catch (error) {
         console.error("Error deleting customer:", error);
+        alert("Le serveur n'a pas confirmé la suppression du client. Vérifiez la liste avant de recommencer.");
       }
     }
   };
@@ -246,6 +249,8 @@ export default function Customers() {
             "2. Modifiez puis sauvegardez une vente de ce client\n" +
             "3. Les statistiques seront automatiquement recalculées"
         );
+      } else {
+        alert(await serverReason(response, "Le recalcul a échoué."));
       }
     } catch (error) {
       console.error("Error recalculating customer stats:", error);

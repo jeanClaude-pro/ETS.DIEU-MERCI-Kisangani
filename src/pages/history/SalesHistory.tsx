@@ -105,6 +105,7 @@ interface Sale {
   barcodeToken?: string;
   localSyncState?: string;
   isLocalOnly?: boolean;
+  receiptConfig?: { version: number; scope: string };
 }
 
 interface Product {
@@ -895,7 +896,9 @@ export default function SalesHistory() {
 
   const generateReceiptPDF = (sale: Sale) => {
     const receipt = normalizeSaleReceipt(getCompleteSaleForReceipt(sale), { type: "sale" });
-    downloadSaleReceiptAndStubPdf(receipt);
+    void downloadSaleReceiptAndStubPdf(receipt).catch((pdfError: unknown) => {
+      setError(pdfError instanceof Error ? pdfError.message : "Échec de la création du PDF.");
+    });
   };
 
   const viewSaleDetails = (sale: Sale) => {

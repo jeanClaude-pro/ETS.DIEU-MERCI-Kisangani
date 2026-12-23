@@ -2,17 +2,27 @@ import jsPDF from "jspdf";
 import type { OfflineSale } from "../lib/offlineDb.ts";
 import { isValidBarcodeToken } from "../utils/barcodeId.ts";
 import { saleCodeFor } from "../utils/saleCode.ts";
+import {
+  DEFAULT_RECEIPT_CONTENT, REGION_CODES, resolveLines, scopeForItems, scopeForRegionName,
+  type ReceiptConfigRef, type ReceiptLine,
+} from "./receiptConfig/model.ts";
+import { DEFAULT_BRANDING, brandingForDate, brandingForSale, type ReceiptBranding } from "./receiptConfig/store.ts";
 
+const originalText = (id: string): string =>
+  [...DEFAULT_RECEIPT_CONTENT.header, ...DEFAULT_RECEIPT_CONTENT.footer].find((line) => line.id === id)?.value ?? "";
+
+// Shop identity as originally printed. What is printed today comes from the
+// published receipt configuration (« Configuration des reçus »).
 export const SALE_BUSINESS = Object.freeze({
-  name: "Boutique C'EST DIEU QUI PARTAGE",
-  address: "Av du 1er Janvier N°13, C. Makiso, Kisangani",
-  phone: "+243 839 336 794",
-  registration: "RCCM/KIS : 22-A-267",
-  thankYou: "Merci pour votre confiance.",
-  salesNotice: "Marchandises vendues non reprises, non échangées.",
+  name: originalText("businessName"),
+  address: originalText("addressPrimary"),
+  phone: originalText("phone"),
+  registration: originalText("rccm"),
+  thankYou: originalText("thankYou"),
+  salesNotice: originalText("returnPolicy"),
 });
 
-// Printed at the bottom of every document (receipts, stubs, vouchers).
+// Not part of the receipt configuration. Printed at the bottom of every document (receipts, stubs, vouchers).
 export const SALE_SYSTEM_PROMO =
   "Avez-vous besoin d'un système de gestion ?\nContactez-moi par WhatsApp au +243 844 311 550";
 
@@ -65,6 +75,8 @@ export interface SaleReceiptData {
   paymentMethod: string;
   salesPerson: string;
   exchangeRate?: number;
+  /** Receipt configuration this sale was issued with; absent = the original. */
+  receiptConfig?: ReceiptConfigRef;
 }
 
 interface PrintableItemSource {
@@ -76,6 +88,7 @@ interface PrintableItemSource {
   total?: unknown;
   subtotal?: unknown;
   regionCode?: unknown;
+  region?: unknown;
 }
 
 interface PrintableSaleSource {
@@ -104,6 +117,7 @@ interface PrintableSaleSource {
   status?: unknown;
   type?: unknown;
   exchangeRateSnapshot?: { rate?: unknown };
+  receiptConfig?: { version?: unknown; scope?: unknown } | null;
 }
 
 type ReceiptOverrides = Partial<Pick<SaleReceiptData, "type" | "exchangeRate">>;
@@ -154,6 +168,13 @@ export const formatReceiptDate = (value: unknown): string => {
   });
 };
 
+function receiptConfigRef(value: PrintableSaleSource["receiptConfig"]): ReceiptConfigRef | undefined {
+  const version = Number(value?.version);
+  if (!Number.isInteger(version) || version < 1) return undefined;
+  const scope = REGION_CODES.find((code) => code === value?.scope) ?? "general";
+  return { version, scope };
+}
+
 /** Converts a committed Sale snapshot into the one authoritative printable shape. */
 export function normalizeSaleReceipt(
   sale: PrintableSaleSource,
@@ -169,7 +190,8 @@ export function normalizeSaleReceipt(
       quantity,
       unitPrice: roundMoney(unitPrice),
       lineTotal: roundMoney(storedTotal || quantity * unitPrice),
-      regionCode: stringValue(item.regionCode) || undefined,
+      regionCode: stringValue(item.regionCode) ||
+        ({ Butembo: "Bbbb", China: "Cnnn" } as Record<string, string>)[stringValue(item.region)] || undefined,
     };
   });
 
@@ -203,6 +225,7 @@ export function normalizeSaleReceipt(
     salesPerson: stringValue(sale.salesPerson) || "Agent",
     // A stored historical rate always wins over a caller's current-rate fallback.
     exchangeRate: snapshotRate || overrides.exchangeRate || undefined,
+    ...(receiptConfigRef(sale.receiptConfig) && { receiptConfig: receiptConfigRef(sale.receiptConfig) }),
   };
 }
 
@@ -238,6 +261,9 @@ export function reconstructOfflineSaleReceipt(sale: OfflineSale): SaleReceiptDat
     status: "completed",
     type: "sale",
     exchangeRateSnapshot: sale.payload.exchangeRateSnapshot ?? undefined,
+    ...(sale.payload.receiptConfigVersion && {
+      receiptConfig: { version: sale.payload.receiptConfigVersion, scope: scopeForItems(sale.payload.items) },
+    }),
   }, { type: "sale", exchangeRate: sale.payload.exchangeRateSnapshot?.rate });
 }
 
@@ -297,6 +323,20 @@ const customerLabel = (receipt: SaleReceiptData): string =>
 const totalQuantity = (receipt: SaleReceiptData): number =>
   Math.round(receipt.items.reduce((sum, item) => sum + item.quantity, 0) * 1000) / 1000;
 
+// Every product is followed by its code of origin: "Sac cuir (Cnnn)". An
+// old line whose origin was never recorded keeps its name alone.
+const originSuffix = (item: SaleReceiptItem): string =>
+  item.regionCode && !item.name.trimEnd().endsWith(`(${item.regionCode})`) ? ` (${item.regionCode})` : "";
+
+/** Product name as printed on receipts, stubs and PDFs. */
+export const printedItemName = (item: SaleReceiptItem): string => `${item.name}${originSuffix(item)}`;
+
+// The code never breaks across two lines.
+const itemNameHtml = (item: SaleReceiptItem): string => {
+  const suffix = originSuffix(item).trim();
+  return `${escapeHtml(item.name)}${suffix ? ` <span class="origin">${escapeHtml(suffix)}</span>` : ""}`;
+};
+
 const isCancelled = (receipt: SaleReceiptData): boolean =>
   ["voided", "refunded"].includes(receipt.status.trim().toLowerCase());
 
@@ -345,6 +385,20 @@ const thermalStyles = `
   .shop { text-align: center; }
   .shop-name { font-size: 16px; font-weight: 900; line-height: 1.15; letter-spacing: .2px; text-transform: uppercase; overflow-wrap: anywhere; }
   .shop-line { margin-top: .5mm; font-size: 10.5px; line-height: 1.25; overflow-wrap: anywhere; }
+  .receipt .shop > :first-child { margin-top: 0; }
+  .shop-logo { margin: 0 0 1mm; line-height: 0; }
+  .shop-logo img { display: inline-block; max-width: 100%; max-height: 32mm; object-fit: contain; }
+
+  /* Configurable lines: a fixed set of options, never free CSS */
+  .to-left { text-align: left; }
+  .to-right { text-align: right; }
+  .size-small { font-size: 9.5px; }
+  .size-large { font-size: 12px; }
+  .size-xlarge { font-size: 16px; line-height: 1.15; letter-spacing: .2px; }
+  .is-bold { font-weight: 800; }
+  .is-bold.size-xlarge { font-weight: 900; }
+  .is-upper { text-transform: uppercase; }
+  .test-mark { margin: 1.4mm 0; padding: 1.2mm .5mm; border: 2px solid #000; text-align: center; font-size: 12.5px; font-weight: 900; }
 
   /* Title band and receipt code */
   .band { margin: 2mm 0 1.4mm; padding: 1.1mm 1mm; background: #000; color: #fff; text-align: center; font-size: 13px; font-weight: 900; letter-spacing: 1px; }
@@ -367,6 +421,7 @@ const thermalStyles = `
   .item:last-child { border-bottom: 0; }
   .item-name { font-weight: 800; overflow-wrap: anywhere; word-break: break-word; }
   .item-name .index { display: inline-block; min-width: 4.5mm; font-weight: 700; }
+  .origin { white-space: nowrap; }
   .item-line { display: flex; justify-content: space-between; gap: 2mm; margin-top: .3mm; padding-left: 4.5mm; }
   .item-line span { font-size: 11px; }
   .item-line strong { white-space: nowrap; }
@@ -391,6 +446,9 @@ const thermalStyles = `
   .signatures span { display: block; margin-top: .8mm; }
   .footer { margin-top: 2mm; text-align: center; font-size: 10.5px; line-height: 1.35; }
   .footer strong { font-size: 12px; text-transform: uppercase; letter-spacing: .3px; }
+  .footer-line { overflow-wrap: anywhere; }
+  .footer-line.size-xlarge { line-height: 1.2; }
+  .footer-line.is-upper.is-bold { letter-spacing: .3px; }
   .system-promo { margin-top: 1.6mm; padding-top: 1mm; border-top: 1px solid #000; text-align: center; font-size: 9px; font-weight: 700; line-height: 1.25; overflow-wrap: anywhere; }
 
   /* Cashier stub */
@@ -407,11 +465,64 @@ const thermalStyles = `
   }
 `;
 
-const shopHeader = (): string => `<header class="shop">
-      <div class="shop-name">${escapeHtml(SALE_BUSINESS.name)}</div>
-      <div class="shop-line">${escapeHtml(SALE_BUSINESS.address)}</div>
-      <div class="shop-line">Tél. ${escapeHtml(SALE_BUSINESS.phone)} · ${escapeHtml(SALE_BUSINESS.registration)}</div>
-    </header>`;
+const LOGO_WIDTH_MM: Record<ReceiptLine["size"], number> = { small: 18, normal: 28, large: 42, xlarge: 60 };
+
+/** Lines printed on the same row are grouped behind the first of them. */
+export function groupReceiptLines(lines: readonly ReceiptLine[]): ReceiptLine[][] {
+  const groups: ReceiptLine[][] = [];
+  for (const line of lines) {
+    const previous = groups.at(-1);
+    if (line.joinPrevious && line.type !== "logo" && previous && previous[0].type !== "logo") previous.push(line);
+    else groups.push([line]);
+  }
+  return groups;
+}
+
+export const receiptLineText = (line: ReceiptLine): string => (line.label ? `${line.label} ${line.value}` : line.value);
+
+const lineClasses = (line: ReceiptLine, compact: boolean): string => [
+  line.align !== "center" && `to-${line.align}`,
+  !compact && line.size !== "normal" && `size-${line.size}`,
+  line.bold && "is-bold",
+  !compact && line.uppercase && "is-upper",
+].filter(Boolean).map((name) => ` ${name}`).join("");
+
+function linesHtml(lines: readonly ReceiptLine[], branding: ReceiptBranding, baseClass: string, compact = false): string {
+  return groupReceiptLines(lines).map((group) => {
+    const [first] = group;
+    if (first.type === "logo") {
+      const source = branding.logos[first.value];
+      // A logo this device doesn't have is skipped: it never blocks a receipt.
+      if (!source || !/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(source)) return "";
+      return `<div class="shop-logo${first.align === "center" ? "" : ` to-${first.align}`}"><img src="${source}" alt="" style="width:${LOGO_WIDTH_MM[first.size] * (compact ? .6 : 1)}mm"></div>`;
+    }
+    const text = group.map((line, index) => {
+      const html = escapeHtmlWithBreaks(receiptLineText(line));
+      return index > 0 && line.bold !== first.bold ? `<span style="font-weight:${line.bold ? 800 : 500}">${html}</span>` : html;
+    }).join(" · ");
+    return `<div class="${baseClass}${lineClasses(first, compact)}">${text}</div>`;
+  }).join("");
+}
+
+const shopHeader = (branding: ReceiptBranding): string =>
+  `<header class="shop">${linesHtml(resolveLines(branding.content, branding.scope).header, branding, "shop-line")}</header>`;
+
+// The stub repeats only the lines marked for it, in one small size.
+const stubHeader = (branding: ReceiptBranding): string =>
+  `<header class="shop">${linesHtml(resolveLines(branding.content, branding.scope).header.filter((line) => line.onStub), branding, "shop-line", true)}</header>`;
+
+const footerLines = (branding: ReceiptBranding, keep: (line: ReceiptLine) => boolean = () => true, compact = false): string =>
+  linesHtml(resolveLines(branding.content, branding.scope).footer.filter(keep), branding, "footer-line", compact);
+
+const thankYouLine = (branding: ReceiptBranding): string =>
+  linesHtml(resolveLines(branding.content, branding.scope).footer.filter((line) => line.type === "thankYou")
+    .map((line) => ({ ...line, bold: false })), branding, "footer-line", true);
+
+export const TEST_RECEIPT_MARK = "REÇU TEST — NON VALABLE";
+const testMark = (options: SaleDocumentOptions): string => (options.test ? `<div class="test-mark">${TEST_RECEIPT_MARK}</div>` : "");
+
+/** `test` marks a demonstration print at the top and bottom of the page. */
+export interface SaleDocumentOptions { test?: boolean }
 
 const codeBox = (label: string, value: string): string =>
   `<div class="code-box"><div class="code-label">${escapeHtml(label)}</div><div class="code-value">${escapeHtml(value)}</div></div>`;
@@ -454,11 +565,12 @@ function buildThermalDocument(kind: PrintDocumentKind, content: string): string 
 }
 
 /** The customer's receipt. The cashier stub is a separate page/job. */
-export function buildSaleReceiptHtml(receipt: SaleReceiptData): string {
+export function buildSaleReceiptHtml(receipt: SaleReceiptData, branding: ReceiptBranding = DEFAULT_BRANDING, options: SaleDocumentOptions = {}): string {
   const quantity = totalQuantity(receipt);
   const hasAdjustments = receipt.discount + receipt.transportCost + receipt.tax + receipt.otherCharges > 0;
   const content = `<section class="receipt">
-    ${shopHeader()}
+    ${testMark(options)}
+    ${shopHeader(branding)}
     <div class="band">REÇU DE VENTE</div>
     ${isCancelled(receipt) ? `<div class="banner">VENTE ${statusLabel(receipt.status)}</div>` : ""}
     ${codeBox("N° de reçu", receipt.reference)}
@@ -472,7 +584,7 @@ export function buildSaleReceiptHtml(receipt: SaleReceiptData): string {
     <div class="section-title">Détail des articles</div>
     <div class="items-head"><span>Désignation · Qté × P.U.</span><span>Montant (USD)</span></div>
     <section class="items">${receipt.items.map((item, index) => `<article class="item">
-      <div class="item-name"><span class="index">${index + 1}.</span>${escapeHtml(item.name)}</div>
+      <div class="item-name"><span class="index">${index + 1}.</span>${itemNameHtml(item)}</div>
       <div class="item-line"><span>${formatQuantity(item.quantity)}${item.unit ? ` ${escapeHtml(item.unit)}` : ""} × ${amountNumber(item.unitPrice)}</span><strong>${amountNumber(item.lineTotal)}</strong></div>
     </article>`).join("")}</section>
     <div class="items-summary"><span>${receipt.items.length} article${receipt.items.length > 1 ? "s" : ""}</span><span>${formatQuantity(quantity)} unité${quantity > 1 ? "s" : ""}</span></div>
@@ -485,21 +597,20 @@ export function buildSaleReceiptHtml(receipt: SaleReceiptData): string {
       ${receipt.otherCharges > 0 ? totalRow("Autres frais", receipt.otherCharges, "+ ") : ""}
       ${netToPayBlock("NET À PAYER", receipt.total, receipt.exchangeRate)}
     </section>
-    <footer class="footer">
-      <strong>${escapeHtml(SALE_BUSINESS.thankYou)}</strong><br>
-      Conservez ce reçu comme preuve d'achat.<br>
-      ${escapeHtml(SALE_BUSINESS.salesNotice)}
-    </footer>
+    <footer class="footer">${footerLines(branding)}</footer>
     ${promo()}
+    ${testMark(options)}
   </section>`;
 
   return buildThermalDocument("receipt", content);
 }
 
 /** The compact copy kept by the cash desk. */
-export function buildSaleStubHtml(receipt: SaleReceiptData): string {
+export function buildSaleStubHtml(receipt: SaleReceiptData, branding: ReceiptBranding = DEFAULT_BRANDING, options: SaleDocumentOptions = {}): string {
+  const extraLines = footerLines(branding, (line) => line.onStub, true);
   const content = `<section class="stub">
-    <div class="shop-line center"><strong>${escapeHtml(SALE_BUSINESS.name)}</strong></div>
+    ${testMark(options)}
+    ${stubHeader(branding)}
     <div class="band">SOUCHE CAISSE · VENTE</div>
     ${isCancelled(receipt) ? `<div class="banner">${statusLabel(receipt.status)}</div>` : ""}
     ${codeBox("N° de reçu", receipt.reference)}
@@ -511,14 +622,15 @@ export function buildSaleStubHtml(receipt: SaleReceiptData): string {
       ["Paiement", paymentLabel(receipt.paymentMethod)],
     ])}
     <div class="section-title">Articles (${receipt.items.length} · ${formatQuantity(totalQuantity(receipt))} unités)</div>
-    <div>${receipt.items.map((item) => `<div class="stub-item"><span>${formatQuantity(item.quantity)} × ${escapeHtml(item.name)}</span><strong>${amountNumber(item.lineTotal)}</strong></div>`).join("")}</div>
+    <div>${receipt.items.map((item) => `<div class="stub-item"><span>${formatQuantity(item.quantity)} × ${itemNameHtml(item)}</span><strong>${amountNumber(item.lineTotal)}</strong></div>`).join("")}</div>
     <section class="totals" style="margin-top:1.2mm">
       ${receipt.discount > 0 ? totalRow("Remise", receipt.discount, "− ") : ""}
       ${receipt.tax + receipt.transportCost + receipt.otherCharges > 0 ? totalRow("Frais et taxes", receipt.tax + receipt.transportCost + receipt.otherCharges, "+ ") : ""}
       ${netToPayBlock("NET À PAYER", receipt.total, receipt.exchangeRate)}
     </section>
-    <footer class="footer"><strong>Souche de caisse</strong><br>À conserver par la caisse</footer>
+    <footer class="footer"><strong>Souche de caisse</strong><br>À conserver par la caisse${extraLines}</footer>
     ${promo()}
+    ${testMark(options)}
   </section>`;
   return buildThermalDocument("stub", content);
 }
@@ -551,9 +663,9 @@ const entryRows = (entry: CashEntryReceiptData): [string, string | undefined][] 
 ];
 
 /** The depositor's receipt for money entering the till. */
-export function buildCashEntryReceiptHtml(entry: CashEntryReceiptData): string {
+export function buildCashEntryReceiptHtml(entry: CashEntryReceiptData, branding: ReceiptBranding = DEFAULT_BRANDING): string {
   const content = `<section class="receipt">
-    ${shopHeader()}
+    ${shopHeader(branding)}
     <div class="band">REÇU D'ENTRÉE DE CAISSE</div>
     ${codeBox("N° de reçu", entry.entryId)}
     ${infoRows(entryRows(entry))}
@@ -564,16 +676,16 @@ export function buildCashEntryReceiptHtml(entry: CashEntryReceiptData): string {
       ${fcEquivalent(entry.amount, entry.exchangeRate, "Taux du jour")}
     </section>
     <div class="signatures"><div><i></i><span>Le déposant</span></div><div><i></i><span>La caisse</span></div></div>
-    <footer class="footer"><strong>Entrée enregistrée</strong><br>Conservez ce reçu comme preuve de versement.<br>${escapeHtml(SALE_BUSINESS.thankYou)}</footer>
+    <footer class="footer"><strong>Entrée enregistrée</strong><br>Conservez ce reçu comme preuve de versement.${thankYouLine(branding)}</footer>
     ${promo()}
   </section>`;
   return buildThermalDocument("receipt", content);
 }
 
 /** The cash desk's copy of a money entry. */
-export function buildCashEntryStubHtml(entry: CashEntryReceiptData): string {
+export function buildCashEntryStubHtml(entry: CashEntryReceiptData, branding: ReceiptBranding = DEFAULT_BRANDING): string {
   const content = `<section class="stub">
-    <div class="shop-line center"><strong>${escapeHtml(SALE_BUSINESS.name)}</strong></div>
+    ${stubHeader(branding)}
     <div class="band">SOUCHE CAISSE · ENTRÉE</div>
     ${codeBox("N° de reçu", entry.entryId)}
     ${infoRows(entryRows(entry))}
@@ -603,9 +715,9 @@ export interface CashExpenseReceiptData {
 }
 
 /** Voucher for a validated cash-out, signed by the person receiving the money. */
-export function buildCashExpenseReceiptHtml(expense: CashExpenseReceiptData): string {
+export function buildCashExpenseReceiptHtml(expense: CashExpenseReceiptData, branding: ReceiptBranding = DEFAULT_BRANDING): string {
   const content = `<section class="receipt">
-    ${shopHeader()}
+    ${shopHeader(branding)}
     <div class="band">BON DE SORTIE DE CAISSE</div>
     ${codeBox("N° du bon", expense.expenseId)}
     ${infoRows([
@@ -641,6 +753,8 @@ export async function runPrintSequence(
   await printStub();
 }
 
+const IMAGE_READY_TIMEOUT_MS = 4000;
+
 function waitForDocumentReady(printWindow: Window): Promise<void> {
   const loaded = printWindow.document.readyState === "complete"
     ? Promise.resolve()
@@ -648,11 +762,12 @@ function waitForDocumentReady(printWindow: Window): Promise<void> {
 
   return loaded.then(async () => {
     if (printWindow.document.fonts) await printWindow.document.fonts.ready;
-    const pendingImages = Array.from(printWindow.document.images).filter((image) => !image.complete);
-    await Promise.all(pendingImages.map((image) => new Promise<void>((resolve) => {
-      image.addEventListener("load", () => resolve(), { once: true });
-      image.addEventListener("error", () => resolve(), { once: true });
-    })));
+    // decode() resolves once the image can really be painted. An image that
+    // fails or stalls is removed so it can never block or blemish a receipt.
+    await Promise.all(Array.from(printWindow.document.images).map(async (image) => {
+      const ready = await Promise.race([image.decode().then(() => true, () => false), wait(IMAGE_READY_TIMEOUT_MS).then(() => false)]);
+      if (!ready) (image.closest(".shop-logo") ?? image).remove();
+    }));
     // Two animation frames ensure the written DOM and print CSS have both painted.
     await new Promise<void>((resolve) => printWindow.requestAnimationFrame(() => resolve()));
     await new Promise<void>((resolve) => printWindow.requestAnimationFrame(() => resolve()));
@@ -795,9 +910,22 @@ export async function printSaleReceiptInBrowser(
   documents: readonly PrintDocumentKind[] = ["receipt", "stub"],
 ): Promise<void> {
   validateSaleReceipt(receipt);
+  const branding = await brandingForSale(receipt.receiptConfig);
   const htmlDocuments = documents.map((document) =>
-    document === "receipt" ? buildSaleReceiptHtml(receipt) : buildSaleStubHtml(receipt));
+    document === "receipt" ? buildSaleReceiptHtml(receipt, branding) : buildSaleStubHtml(receipt, branding));
   await printHtmlDocumentsSequentially(htmlDocuments);
+}
+
+/**
+ * Prints cash-entry receipts or vouchers with the configuration that was in
+ * service on the document's date, for the region it belongs to.
+ */
+export async function printCashDocuments(
+  document: { date?: string | Date; region?: string },
+  build: (branding: ReceiptBranding) => string[],
+): Promise<void> {
+  const branding = await brandingForDate(document.date, scopeForRegionName(document.region));
+  await printHtmlDocumentsSequentially(build(branding));
 }
 
 let activeSalePrint: { key: string; promise: Promise<"browser"> } | null = null;
@@ -823,10 +951,58 @@ export async function printSaleReceiptAndStub(
 
 const pdfMoney = (amount: number): string => `${amount.toFixed(2)} USD`;
 
+interface PdfLogo { source: string; width: number; height: number }
+
+// jsPDF needs the proportions of the picture before placing it.
+async function loadPdfLogos(branding: ReceiptBranding): Promise<Map<string, PdfLogo>> {
+  const result = new Map<string, PdfLogo>();
+  for (const line of resolveLines(branding.content, branding.scope).header) {
+    const source = line.type === "logo" ? branding.logos[line.value] : undefined;
+    if (!source) continue;
+    try {
+      const image = new Image();
+      image.src = source;
+      await image.decode();
+      let width = LOGO_WIDTH_MM[line.size];
+      let height = width * image.naturalHeight / image.naturalWidth;
+      if (height > 32) { width *= 32 / height; height = 32; }
+      result.set(line.value, { source, width, height });
+    } catch { /* an unreadable logo is left out */ }
+  }
+  return result;
+}
+
+// The PDF's built-in font only covers Western characters. Other text
+// (Chinese, for instance) is drawn by the browser and placed as a picture.
+function textPicture(text: string, sizePt: number, bold: boolean): PdfLogo | null {
+  // eslint-disable-next-line no-control-regex
+  if (!/[^\u0000-\u00ff\u2013\u2014\u2018-\u201d\u2022\u2026\u20ac\u0152\u0153]/.test(text)) return null;
+  const canvas = document.createElement("canvas");
+  const context = canvas.getContext("2d");
+  if (!context) return null;
+  const scale = 8;
+  const font = `${bold ? "700" : "400"} ${sizePt * scale}px sans-serif`;
+  context.font = font;
+  canvas.width = Math.ceil(context.measureText(text).width) + scale * 2;
+  canvas.height = Math.ceil(sizePt * scale * 1.4);
+  context.font = font;
+  context.fillStyle = "#fff";
+  context.fillRect(0, 0, canvas.width, canvas.height);
+  context.fillStyle = "#000";
+  context.textBaseline = "middle";
+  context.fillText(text, scale, canvas.height / 2);
+  const mmPerPixel = 25.4 / 72 / scale;
+  const fit = Math.min(1, 68 / (canvas.width * mmPerPixel));
+  return { source: canvas.toDataURL("image/png"), width: canvas.width * mmPerPixel * fit, height: canvas.height * mmPerPixel * fit };
+}
+
 /** PDF export uses the same normalized saved transaction and includes its stub. */
-export function downloadSaleReceiptAndStubPdf(receipt: SaleReceiptData): void {
+export async function downloadSaleReceiptAndStubPdf(receipt: SaleReceiptData): Promise<void> {
   validateSaleReceipt(receipt);
-  const pdfTopAllowanceMm = 2;
+  const branding = await brandingForSale(receipt.receiptConfig);
+  const printed = resolveLines(branding.content, branding.scope);
+  const pdfLogos = await loadPdfLogos(branding);
+  const pdfTopAllowanceMm = 4;
   const pdfBottomAllowanceMm = 2.5;
   const draftPageHeightMm = THERMAL_PAGE_MAX_MM;
   let doc = new jsPDF({ orientation: "portrait", unit: "mm", format: [80, draftPageHeightMm] });
@@ -870,11 +1046,42 @@ export function downloadSaleReceiptAndStubPdf(receipt: SaleReceiptData): void {
     lines.forEach((promotionLine) => centered(promotionLine, 7, true));
   };
 
+  const PDF_SIZE: Record<ReceiptLine["size"], number> = { small: 6, normal: 7, large: 8, xlarge: 10 };
+  const configuredLines = (lines: readonly ReceiptLine[], compact = false) => {
+    const place = (align: ReceiptLine["align"], width: number) => (align === "left" ? left : align === "right" ? right - width : 40 - width / 2);
+    for (const group of groupReceiptLines(lines)) {
+      const [first] = group;
+      if (first.type === "logo") {
+        const logo = pdfLogos.get(first.value);
+        if (!logo) continue;
+        doc.addImage(logo.source, place(first.align, logo.width), y - 1.5, logo.width, logo.height);
+        y += logo.height + 2.5;
+        continue;
+      }
+      const size = compact ? 7 : PDF_SIZE[first.size];
+      const joined = group.map(receiptLineText).join(" · ");
+      const content = first.uppercase && !compact ? joined.toLocaleUpperCase("fr") : joined;
+      for (const paragraph of content.split("\n")) {
+        const picture = textPicture(paragraph, size, first.bold);
+        if (picture) {
+          doc.addImage(picture.source, place(first.align, picture.width), y - picture.height * .7, picture.width, picture.height);
+          y += Math.max(3.5, picture.height);
+          continue;
+        }
+        doc.setFont("courier", first.bold ? "bold" : "normal");
+        doc.setFontSize(size);
+        for (const part of doc.splitTextToSize(paragraph, 68) as string[]) {
+          doc.text(part, first.align === "left" ? left : first.align === "right" ? right : 40, y, { align: first.align });
+          y += size <= 8 ? 3.6 : 4.8;
+        }
+      }
+    }
+    y += .8;
+  };
+
   const renderReceiptPage = (): number => {
     y = pdfTopAllowanceMm;
-    centered(SALE_BUSINESS.name, 10, true);
-    centered(SALE_BUSINESS.address, 7);
-    centered(SALE_BUSINESS.registration, 7);
+    configuredLines(printed.header);
     line();
     centered("RECU DE VENTE", 9, true);
     text(`N° de recu: ${receipt.reference}`);
@@ -887,7 +1094,7 @@ export function downloadSaleReceiptAndStubPdf(receipt: SaleReceiptData): void {
     centered("DETAIL DES ARTICLES (USD)", 8, true);
 
     receipt.items.forEach((item, index) => {
-      const names = doc.splitTextToSize(`${index + 1}. ${item.name}`, 68) as string[];
+      const names = doc.splitTextToSize(`${index + 1}. ${printedItemName(item)}`, 68) as string[];
       names.forEach((name) => text(name, 8, true));
       row(`${item.quantity}${item.unit ? ` ${item.unit}` : ""} x ${pdfMoney(item.unitPrice)}`, pdfMoney(item.lineTotal));
     });
@@ -899,8 +1106,7 @@ export function downloadSaleReceiptAndStubPdf(receipt: SaleReceiptData): void {
     if (receipt.otherCharges > 0) row("Autres frais", pdfMoney(receipt.otherCharges));
     netRows();
     line();
-    centered(SALE_BUSINESS.thankYou, 7, true);
-    centered(SALE_BUSINESS.salesNotice, 6);
+    configuredLines(printed.footer);
     promoLines();
     return y;
   };
@@ -908,7 +1114,7 @@ export function downloadSaleReceiptAndStubPdf(receipt: SaleReceiptData): void {
   const renderStubPage = (): number => {
     y = pdfTopAllowanceMm;
     centered("SOUCHE CAISSE - VENTE", 9, true);
-    text(SALE_BUSINESS.name, 8, true);
+    configuredLines(printed.header.filter((entry) => entry.onStub), true);
     text(`N° de recu: ${receipt.reference}`);
     text(`Date: ${receipt.date}`);
     text(`Client: ${customerLabel(receipt)}`);
@@ -916,13 +1122,14 @@ export function downloadSaleReceiptAndStubPdf(receipt: SaleReceiptData): void {
     text(`Paiement: ${paymentLabel(receipt.paymentMethod)}`);
     centered("ARTICLES (USD)", 8, true);
     receipt.items.forEach((item) => {
-      const names = doc.splitTextToSize(`${item.quantity} x ${item.name}`, 58) as string[];
+      const names = doc.splitTextToSize(`${item.quantity} x ${printedItemName(item)}`, 58) as string[];
       names.forEach((name) => text(name, 7));
       row("", pdfMoney(item.lineTotal));
     });
     netRows();
     centered("SOUCHE DE CAISSE", 8, true);
     centered("A conserver", 7);
+    configuredLines(printed.footer.filter((entry) => entry.onStub), true);
     promoLines();
     return y;
   };

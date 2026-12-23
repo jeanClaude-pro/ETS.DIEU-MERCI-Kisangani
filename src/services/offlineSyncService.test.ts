@@ -71,6 +71,16 @@ test("lost response remains durable and retrying uses the same permanent identit
   assert.equal((await offlineDb.products.get("prod-1"))?.stock, 18, "sync must not decrement projected stock again");
 });
 
+test("an answer without the server's record never marks a sale as synchronized", async () => {
+  const pending = sale();
+  await offlineDb.offlineSales.put(pending);
+  for (const body of ["<html>Connexion Wi-Fi</html>", "{}"]) {
+    globalThis.fetch = (async () => new Response(body, { status: 200 })) as typeof fetch;
+    assert.equal(await syncOfflineSale(pending), "retry-later");
+    assert.equal((await offlineDb.offlineSales.get(pending.clientSaleId))?.syncState, "FAILED_RETRYABLE");
+  }
+});
+
 test("server rejection becomes a persisted conflict, never a second offline sale", async () => {
   const pending = sale();
   await offlineDb.offlineSales.put(pending);
